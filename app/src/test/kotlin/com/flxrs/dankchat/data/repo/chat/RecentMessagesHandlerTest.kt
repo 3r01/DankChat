@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.justRun
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,7 +27,11 @@ internal class RecentMessagesHandlerTest {
     private val dispatcher = StandardTestDispatcher()
     private val dispatchers: DispatchersProvider = mockk { every { io } returns dispatcher }
     private val api: RecentMessagesApiClient = mockk()
-    private val messages: ChatMessageRepository = mockk { every { getMessagesFlow(any()) } returns null }
+    private val messages: ChatMessageRepository =
+        mockk {
+            every { getMessagesFlow(any()) } returns null
+            justRun { handOffHistory(any(), any()) }
+        }
     private val handler = RecentMessagesHandler(api, mockk(), messages, mockk(), dispatchers)
     private val channel = "forsen".toUserName()
 
@@ -91,6 +96,7 @@ internal class RecentMessagesHandlerTest {
             every { getMessagesFlow(channel) } returns MutableStateFlow<List<ChatItem>>(emptyList())
             every { scrollBackLength } returns 500
             every { mergeHistoricalInlineWhispers(any()) } answers { firstArg() }
+            justRun { handOffHistory(channel, any()) }
         }
         val handler = RecentMessagesHandler(
             recentMessagesApiClient = apiClient,
