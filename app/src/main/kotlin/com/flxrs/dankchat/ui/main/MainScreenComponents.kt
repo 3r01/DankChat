@@ -3,12 +3,15 @@ package com.flxrs.dankchat.ui.main
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.util.Rational
 import android.view.OrientationEventListener
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -59,6 +62,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -73,6 +77,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.flxrs.dankchat.R
 import com.flxrs.dankchat.ui.chat.emotemenu.EmoteMenu
+import com.flxrs.dankchat.ui.chat.messages.common.launchCustomTab
+import com.flxrs.dankchat.ui.chat.messages.common.launchPartialCustomTab
 import com.flxrs.dankchat.ui.main.stream.StreamViewModel
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -127,15 +133,49 @@ internal fun observeMultiWindowMode(): Boolean {
     return isInMultiWindowMode
 }
 
+// A playing stream keeps running behind a partial tab, while a full one stops it
+@Composable
+internal fun rememberChatLinkUriHandler(
+    streamViewModel: StreamViewModel,
+    streamBottom: () -> Dp,
+): UriHandler {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val resultLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    val currentStreamBottom by rememberUpdatedState(streamBottom)
+    return remember(context, density, streamViewModel, resultLauncher) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                when (streamViewModel.streamState.value.currentStream) {
+                    null -> {
+                        launchCustomTab(context, uri)
+                    }
+
+                    else -> {
+                        val streamBottomPx = with(density) { currentStreamBottom().roundToPx() }
+                        launchPartialCustomTab(context, uri, streamBottomPx, resultLauncher)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun Activity.setPipAutoEnterEnabled(enabled: Boolean) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        setPictureInPictureParams(
-            PictureInPictureParams
-                .Builder()
-                .setAutoEnterEnabled(enabled)
-                .setAspectRatio(Rational(16, 9))
-                .build(),
-        )
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        return
+    }
+
+    val params =
+        PictureInPictureParams
+            .Builder()
+            .setAutoEnterEnabled(enabled)
+            .setAspectRatio(Rational(16, 9))
+            .build()
+    try {
+        setPictureInPictureParams(params)
+    } catch (_: IllegalStateException) {
+        // Some devices declare picture-in-picture but still reject it, so there is nothing to auto-enter
     }
 }
 

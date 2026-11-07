@@ -12,6 +12,8 @@ import androidx.core.content.getSystemService
 import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.repo.chat.ChatChannelProvider
 import com.flxrs.dankchat.data.repo.chat.ChatNotificationRepository
+import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmote
+import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmoteType
 import com.flxrs.dankchat.data.twitch.message.Message
 import com.flxrs.dankchat.data.twitch.message.NoticeMessage
 import com.flxrs.dankchat.data.twitch.message.PrivMessage
@@ -233,9 +235,15 @@ class ChatTTSPlayer(
 
             is PrivMessage -> {
                 val filtered = message.message
+                    .withSpokenCheermotes(message.emotes)
                     .let { text ->
                         when {
-                            settings.ttsIgnoreEmotes -> message.emotes.fold(text) { acc, emote -> acc.replace(emote.code, newValue = "", ignoreCase = true) }
+                            settings.ttsIgnoreEmotes -> {
+                                message.emotes
+                                    .filterNot { it.type == ChatMessageEmoteType.Cheermote }
+                                    .fold(text) { acc, emote -> acc.replace(emote.code, newValue = "", ignoreCase = true) }
+                            }
+
                             else -> text
                         }
                     }.let { text ->
@@ -252,10 +260,14 @@ class ChatTTSPlayer(
 
                 if (filtered.isBlank()) return
 
+                val spokenName = when {
+                    settings.ttsIgnoreUserNameNumbers -> message.name.value.withoutNumbers()
+                    else -> message.name.value
+                }
                 when {
                     settings.ttsMessageFormat == TTSMessageFormat.Message || message.name == previousTTSUser -> filtered
-                    tts?.voice?.locale?.language == Locale.ENGLISH.language -> "${message.name} said $filtered"
-                    else -> "${message.name}. $filtered"
+                    tts?.voice?.locale?.language == Locale.ENGLISH.language -> "$spokenName said $filtered"
+                    else -> "$spokenName. $filtered"
                 }.also { previousTTSUser = message.name }
             }
 
@@ -283,7 +295,29 @@ class ChatTTSPlayer(
         }
     }
 
+    // Cheermotes are spoken as their bit amount, also when emotes are ignored
+    private fun String.withSpokenCheermotes(emotes: List<ChatMessageEmote>): String {
+        val amounts = emotes
+            .mapNotNull { emote -> emote.cheerAmount?.let { emote.code.lowercase() to it } }
+            .toMap()
+        return when {
+            amounts.isEmpty() -> this
+            else -> split(' ').joinToString(separator = " ") { word -> amounts[word.lowercase()]?.let(::spokenBits) ?: word }
+        }
+    }
+
+    private fun spokenBits(amount: Int): String = when (amount) {
+        1 -> "1 bit"
+        else -> "$amount bits"
+    }
+
+    // Falls back to the full name for names that consist only of numbers and underscores
+    private fun String.withoutNumbers(): String = replace(DIGITS_REGEX, replacement = "")
+        .trim('_')
+        .ifEmpty { this }
+
     companion object {
+        private val DIGITS_REGEX = "\\d+".toRegex()
         private val TTS_COMMAND_PREFIXES = setOf('!', '$', '%', '+', '-', '~')
         private val UNICODE_SYMBOL_REGEX = "\\p{So}|\\p{Sc}|\\p{Sm}|\\p{Cn}".toRegex()
         private val URL_REGEX = "[(http(s)?):\\/\\/(www\\.)?a-zA-Z0-9@:%._\\+~#=]{2,256}\\.[a-z]{2,6}\\b([-a-zA-Z0-9@:%_\\+.~#?&//=]*)".toRegex(RegexOption.IGNORE_CASE)

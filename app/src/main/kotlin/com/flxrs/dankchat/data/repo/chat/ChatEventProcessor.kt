@@ -96,6 +96,7 @@ class ChatEventProcessor(
     private var lastReceivedWhisperTimestamp = 0L
     private val rewardMatcher = RewardMatcher()
     private val knownAutomodHeldIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val joinRetries = ConcurrentHashMap<UserName, Int>()
 
     init {
         scope.launch { collectReadConnectionEvents() }
@@ -411,6 +412,7 @@ class ChatEventProcessor(
 
     private fun handleDisconnect(suppressSystemMessage: Boolean = false) {
         val state = ConnectionState.DISCONNECTED
+        joinRetries.clear()
         chatConnector.setAllConnectionStates(state)
         if (!suppressSystemMessage) {
             postSystemMessageAndReconnect(state.toSystemMessageType())
@@ -422,6 +424,7 @@ class ChatEventProcessor(
         channel: UserName,
         isAnonymous: Boolean,
     ) {
+        joinRetries.remove(channel)
         if (channel !in chatChannelProvider.channels.value.orEmpty()) {
             return
         }
@@ -700,7 +703,17 @@ class ChatEventProcessor(
     private fun handleJoinTimedOut(event: ChatEvent.JoinTimedOut) = scope.launch {
         // Slow connections can exceed the join timeout, so logged in users confirm the channel is gone first
         if (!event.isAnonymous && !channelRepository.isChannelMissing(event.channel)) {
-            logger.info { "Join of #${event.channel} timed out, but the channel exists" }
+            val attempt = joinRetries.merge(event.channel, 1, Int::plus) ?: 1
+            when {
+                attempt <= MAX_JOIN_RETRIES -> {
+                    logger.info { "Join of #${event.channel} timed out, but the channel exists, retrying ($attempt/$MAX_JOIN_RETRIES)" }
+                    chatConnector.rejoinIrcChannel(event.channel)
+                }
+
+                else -> {
+                    logger.info { "Join of #${event.channel} timed out, but the channel exists, giving up after $MAX_JOIN_RETRIES retries" }
+                }
+            }
             return@launch
         }
         postSystemMessageAndReconnect(SystemMessageType.ChannelNonExistent(event.channel), setOf(event.channel))
@@ -758,6 +771,7 @@ class ChatEventProcessor(
 
     companion object {
         private val PUBSUB_TIMEOUT = 3.seconds
+        private const val MAX_JOIN_RETRIES = 3
         private val AUTOMOD_NOTICE_MSG_IDS = setOf("msg_rejected", "msg_rejected_mandatory")
     }
 }

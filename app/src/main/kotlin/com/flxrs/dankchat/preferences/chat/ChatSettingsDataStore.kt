@@ -61,6 +61,7 @@ class ChatSettingsDataStore(
                 @Suppress("DEPRECATION")
                 ChatPreferenceKeys.Suggestions,
                 -> {
+                    @Suppress("DEPRECATION")
                     acc.copy(suggestions = value.booleanOrDefault(acc.suggestions))
                 }
 
@@ -245,6 +246,10 @@ class ChatSettingsDataStore(
     val messageTapAction =
         settings
             .map { it.messageTapAction }
+            .distinctUntilChanged()
+    val animateGifs =
+        settings
+            .map { it.animateGifs }
             .distinctUntilChanged()
 
     val debouncedScrollBack =

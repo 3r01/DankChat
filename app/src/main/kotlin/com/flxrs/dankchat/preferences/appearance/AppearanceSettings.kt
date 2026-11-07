@@ -15,6 +15,7 @@ enum class InputAction {
     Fullscreen,
     Theater,
     HideInput,
+    TTS,
     Debug,
 }
 
@@ -37,7 +38,7 @@ data class AppearanceSettings(
     val showChangelogs: Boolean = true,
     val showCharacterCounter: Boolean = false,
     val showSendWaitTimer: Boolean = false,
-    val showClearInputButton: Boolean = true,
+    val showClearInputButton: Boolean = false,
     val showSendButton: Boolean = true,
     val swipeNavigation: Boolean = true,
     val compactChannelInfo: Boolean = false,

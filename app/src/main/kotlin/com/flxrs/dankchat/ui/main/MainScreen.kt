@@ -47,12 +47,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
@@ -81,7 +79,6 @@ import com.flxrs.dankchat.ui.chat.emote.LocalEmoteAnimationCoordinator
 import com.flxrs.dankchat.ui.chat.history.HistoryChannel
 import com.flxrs.dankchat.ui.chat.mention.MentionViewModel
 import com.flxrs.dankchat.ui.chat.message.MessageOptionsViewModel
-import com.flxrs.dankchat.ui.chat.messages.common.launchCustomTab
 import com.flxrs.dankchat.ui.chat.user.UserPopupViewModel
 import com.flxrs.dankchat.ui.main.channel.ChannelManagementViewModel
 import com.flxrs.dankchat.ui.main.channel.ChannelPagerUiState
@@ -478,15 +475,23 @@ fun MainScreen(
         }
     }
     var inputHeightPx by remember { mutableIntStateOf(0) }
+    var singleLineInputHeightPx by remember { mutableIntStateOf(0) }
     var helperTextHeightPx by remember { mutableIntStateOf(0) }
     var inputOverflowExpanded by remember { mutableStateOf(false) }
     var recentMessagesExpanded by remember { mutableStateOf(false) }
     var isInputScrollable by remember { mutableStateOf(false) }
+    var isInputMultiline by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
     var toolbarBottomPx by remember { mutableIntStateOf(0) }
-    if (!showInput) inputHeightPx = 0
+    if (!showInput) {
+        inputHeightPx = 0
+        singleLineInputHeightPx = 0
+        isInputFocused = false
+    }
     if (showInput || inputState.helperText.isEmpty) helperTextHeightPx = 0
     val hideChatInputForGifPicker = inputState.isEmoteMenuOpen && isGifPickerVisible
     val inputHeightDp = with(density) { if (hideChatInputForGifPicker) 0.dp else inputHeightPx.toDp() }
+    val singleLineInputHeightDp = with(density) { if (hideChatInputForGifPicker) 0.dp else singleLineInputHeightPx.toDp() }
     val helperTextHeightDp = with(density) { if (hideChatInputForGifPicker) 0.dp else helperTextHeightPx.toDp() }
     val toolbarBottomDp = with(density) { toolbarBottomPx.toDp() }
     val bottomReserveDp = with(density) {
@@ -513,19 +518,21 @@ fun MainScreen(
         emoteCoordinator.setAnimationsPaused(false)
         onStopOrDispose { emoteCoordinator.setAnimationsPaused(true) }
     }
-    val customTabContext = LocalContext.current
-    val customTabUriHandler =
-        remember(customTabContext) {
-            object : UriHandler {
-                override fun openUri(uri: String) {
-                    launchCustomTab(customTabContext, uri)
+    // Only the stacked layout keeps the stream height up to date
+    val chatLinkUriHandler =
+        rememberChatLinkUriHandler(
+            streamViewModel = streamViewModel,
+            streamBottom = {
+                when {
+                    useTheaterLayout || useWideSplitLayout -> 0.dp
+                    else -> streamState.heightDp
                 }
-            }
-        }
+            },
+        )
 
     CompositionLocalProvider(
         LocalEmoteAnimationCoordinator provides emoteCoordinator,
-        LocalUriHandler provides customTabUriHandler,
+        LocalUriHandler provides chatLinkUriHandler,
     ) {
         var containerWidthPx by remember { mutableIntStateOf(0) }
         var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -646,6 +653,7 @@ fun MainScreen(
                                 },
                                 onAudioOnly = { streamViewModel.toggleAudioOnly() },
                                 onToggleTheater = { streamViewModel.toggleTheaterMode() },
+                                onToggleTTS = mainScreenViewModel::toggleTTS,
                                 onModActions = { inputState.activeChannel?.let { modActionsViewModel.show(it) } },
                                 onInputActionsChange = mainScreenViewModel::updateInputActions,
                                 onSearchClick = { activeChannel?.let { sheetNavigationViewModel.openHistory(HistoryChannel.Channel(it)) } },
@@ -658,11 +666,14 @@ fun MainScreen(
                                     },
                                 onRepeatedSendChange = chatInputViewModel::setRepeatedSend,
                                 onInputScrollableChanged = { isInputScrollable = it },
+                                onInputMultilineChanged = { isInputMultiline = it },
+                                onInputFocusChanged = { isInputFocused = it },
                                 onTabComplete = chatInputViewModel::applyFirstSuggestion,
                             ),
                         isUploading = dialogState.isUploading,
                         isLoading = tabState.loading,
                         isFullscreen = isFullscreen,
+                        isTTSEnabled = mainState.isTTSEnabled,
                         isModerator = mainScreenViewModel.isModeratorInChannel(inputState.activeChannel),
                         isStreamActive = currentStream != null,
                         isAudioOnly = isAudioOnly,
@@ -694,7 +705,12 @@ fun MainScreen(
                                     }
                                 }
                             },
-                        onInputHeightChange = { inputHeightPx = it },
+                        onInputHeightChange = { height ->
+                            inputHeightPx = height
+                            if (!isInputMultiline) {
+                                singleLineInputHeightPx = height
+                            }
+                        },
                         debugMode = mainState.debugMode,
                         overflowExpanded = inputOverflowExpanded,
                         onOverflowExpandedChange = {
@@ -945,6 +961,10 @@ fun MainScreen(
                                 chatInputViewModel.setEmoteMenuOpen(false)
                             }
 
+                            InputAction.TTS -> {
+                                mainScreenViewModel.toggleTTS()
+                            }
+
                             InputAction.Debug -> {
                                 sheetNavigationViewModel.openDebugInfo()
                             }
@@ -959,6 +979,7 @@ fun MainScreen(
                     isAudioOnly = isAudioOnly,
                     hasStreamData = hasStreamData,
                     isFullscreen = isFullscreen,
+                    isTTSEnabled = mainState.isTTSEnabled,
                     isModerator = mainScreenViewModel.isModeratorInChannel(inputState.activeChannel),
                     debugMode = mainState.debugMode,
                     enabled = inputState.enabled,
@@ -1025,15 +1046,21 @@ fun MainScreen(
                 )
             }
 
-            // Collected inside the slot so suggestion updates only recompose the dropdown
+            // Collected inside the slot so suggestion updates only recompose the dropdown.
+            // Gated on focus because floating and hardware keyboards report no ime insets
+            val animateEmotes = inputState.animateEmotes
+            val isEmoteMenuOpen = inputState.isEmoteMenuOpen
             val suggestionDropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
-                val suggestions by chatInputViewModel.suggestions.collectAsStateWithLifecycle()
-                SuggestionDropdown(
-                    suggestions = suggestions,
-                    onSuggestionClick = chatInputViewModel::applySuggestion,
-                    availableMaxHeightDp = menuMaxHeightDp,
-                    modifier = dropdownModifier,
-                )
+                if (isInputFocused && !isEmoteMenuOpen) {
+                    val suggestions by chatInputViewModel.suggestions.collectAsStateWithLifecycle()
+                    SuggestionDropdown(
+                        suggestions = suggestions,
+                        animateEmotes = animateEmotes,
+                        onSuggestionClick = chatInputViewModel::applySuggestion,
+                        availableMaxHeightDp = menuMaxHeightDp,
+                        modifier = dropdownModifier,
+                    )
+                }
             }
 
             val onStreamClose = {
@@ -1149,7 +1176,6 @@ fun MainScreen(
                     onToggleChatMode = { streamViewModel.toggleTheaterChatMode() },
                     onChatPanelWidthChange = { theaterChatPanelWidthPx.floatValue = it },
                     showInput = showInput,
-                    isKeyboardVisible = isKeyboardVisible,
                     isSheetOpen = isSheetOpen,
                     isInputScrollable = isInputScrollable,
                     isEmoteMenuOpen = inputState.isEmoteMenuOpen,
@@ -1220,6 +1246,7 @@ fun MainScreen(
                     scaffoldBottomInsets = scaffoldBottomInsets,
                     scaffoldBottomTargetDp = scaffoldBottomTargetDp,
                     inputHeightDp = inputHeightDp,
+                    singleLineInputHeightDp = singleLineInputHeightDp,
                     isFullscreen = isFullscreen,
                     gestureToolbarHidden = mainState.gestureToolbarHidden,
                     isKeyboardVisible = isKeyboardVisible,
@@ -1229,6 +1256,7 @@ fun MainScreen(
                     containerWidthPx = containerWidthPx,
                     containerHeightPx = containerHeightPx,
                     fontSize = mainState.fontSize,
+                    keepStreamWhileTyping = mainState.keepStreamWhileTyping,
                     showInput = showInput,
                     inputPopupExpanded = inputOverflowExpanded || recentMessagesExpanded,
                     forceOverflowOpen = featureTourState.forceOverflowOpen,

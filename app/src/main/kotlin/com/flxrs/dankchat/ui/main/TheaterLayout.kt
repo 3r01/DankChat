@@ -72,7 +72,6 @@ internal fun TheaterLayout(
     onToggleChatMode: () -> Unit,
     onChatPanelWidthChange: (Float) -> Unit,
     showInput: Boolean,
-    isKeyboardVisible: Boolean,
     isSheetOpen: Boolean,
     isInputScrollable: Boolean,
     isEmoteMenuOpen: Boolean,
@@ -239,7 +238,7 @@ internal fun TheaterLayout(
                                 bottomBar()
                             }
 
-                            if (showInput && isKeyboardVisible) {
+                            if (showInput) {
                                 suggestionDropdown(
                                     Modifier
                                         .align(Alignment.BottomStart)

@@ -33,7 +33,7 @@ import com.flxrs.dankchat.ui.chat.swipeDownToHide
 import com.flxrs.dankchat.utils.compose.bottomInsetsPadding
 import kotlinx.coroutines.delay
 
-private const val MIN_VISIBLE_MESSAGE_LINES = 9
+private const val MIN_VISIBLE_MESSAGE_LINES = 7
 
 @Composable
 internal fun BoxScope.NormalStackedLayout(
@@ -52,6 +52,7 @@ internal fun BoxScope.NormalStackedLayout(
     scaffoldBottomInsets: WindowInsets,
     scaffoldBottomTargetDp: Dp,
     inputHeightDp: Dp,
+    singleLineInputHeightDp: Dp,
     isFullscreen: Boolean,
     gestureToolbarHidden: Boolean,
     isKeyboardVisible: Boolean,
@@ -61,6 +62,7 @@ internal fun BoxScope.NormalStackedLayout(
     containerWidthPx: Int,
     containerHeightPx: Int,
     fontSize: Int,
+    keepStreamWhileTyping: Boolean,
     showInput: Boolean,
     inputPopupExpanded: Boolean,
     forceOverflowOpen: Boolean,
@@ -80,8 +82,9 @@ internal fun BoxScope.NormalStackedLayout(
         containerWidthPx = containerWidthPx,
         containerHeightPx = containerHeightPx,
         scaffoldBottomPadding = scaffoldBottomTargetDp,
-        inputHeightDp = inputHeightDp,
+        singleLineInputHeightDp = singleLineInputHeightDp,
         fontSize = fontSize,
+        keepStreamWhileTyping = keepStreamWhileTyping,
         density = density,
     )
     val toolbarVisible = shouldShowToolbar(showStream, isKeyboardVisible, isEmoteMenuOpen, isSheetOpen)
@@ -208,7 +211,7 @@ internal fun BoxScope.NormalStackedLayout(
 
     if (!isInPipMode) emoteMenuLayer(Modifier.align(Alignment.BottomCenter))
 
-    if (!isInPipMode && showInput && isKeyboardVisible) {
+    if (!isInPipMode && showInput) {
         suggestionDropdown(
             Modifier
                 .align(Alignment.BottomStart)
@@ -229,8 +232,9 @@ private fun shouldShowStream(
     containerWidthPx: Int,
     containerHeightPx: Int,
     scaffoldBottomPadding: Dp,
-    inputHeightDp: Dp,
+    singleLineInputHeightDp: Dp,
     fontSize: Int,
+    keepStreamWhileTyping: Boolean,
     density: Density,
 ): Boolean {
     val hasStream = currentStream != null && !isAudioOnly
@@ -238,12 +242,13 @@ private fun shouldShowStream(
     if (isInPipMode) return true
 
     val isInputActive = isKeyboardVisible || isEmoteMenuOpen
-    if (!isInputActive || containerHeightPx <= 0) return true
+    if (!isInputActive || keepStreamWhileTyping || containerHeightPx <= 0) return true
 
     val containerHeightDp = with(density) { containerHeightPx.toDp() }
     val streamNaturalHeight = with(density) { containerWidthPx.toDp() } * 9 / 16
     val minMessageArea = with(density) { (fontSize * MIN_VISIBLE_MESSAGE_LINES).sp.toDp() }
-    val available = containerHeightDp - streamNaturalHeight - scaffoldBottomPadding - inputHeightDp
+    // Single-line height so the stream doesn't disappear while a longer message is typed
+    val available = containerHeightDp - streamNaturalHeight - scaffoldBottomPadding - singleLineInputHeightDp
     return available >= minMessageArea
 }
 
