@@ -3,11 +3,12 @@ package com.flxrs.dankchat.data.repo.command
 import com.flxrs.dankchat.R
 import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
+import com.flxrs.dankchat.data.api.helix.isUserNotFound
 import com.flxrs.dankchat.data.api.supibot.SupibotApiClient
 import com.flxrs.dankchat.data.auth.AuthDataStore
 import com.flxrs.dankchat.data.repo.IgnoresRepository
 import com.flxrs.dankchat.data.repo.chat.UserState
-import com.flxrs.dankchat.data.toUserName
+import com.flxrs.dankchat.data.toCommandTargetUserName
 import com.flxrs.dankchat.data.twitch.command.CommandContext
 import com.flxrs.dankchat.data.twitch.command.TwitchCommand
 import com.flxrs.dankchat.data.twitch.command.TwitchCommandRepository
@@ -19,6 +20,7 @@ import com.flxrs.dankchat.preferences.chat.ChatSettingsDataStore
 import com.flxrs.dankchat.preferences.chat.CustomCommand
 import com.flxrs.dankchat.preferences.chat.SuggestionType
 import com.flxrs.dankchat.preferences.developer.ChatSendProtocol
+import com.flxrs.dankchat.preferences.developer.DeveloperSettings
 import com.flxrs.dankchat.preferences.developer.DeveloperSettingsDataStore
 import com.flxrs.dankchat.utils.DateTimeUtils.calculateUptime
 import com.flxrs.dankchat.utils.TextResource
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Single
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.measureTimeMillis
 
 private val logger = KotlinLogging.logger("CommandRepository")
@@ -59,15 +63,16 @@ class CommandRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchersProvider.default)
     private val customCommands = chatSettingsDataStore.commands.stateIn(scope, SharingStarted.Eagerly, emptyList())
-    private val supibotCommands = mutableMapOf<UserName, MutableStateFlow<List<String>>>()
+    private val supibotCommands = ConcurrentHashMap<UserName, MutableStateFlow<List<String>>>()
 
     private val defaultCommands = Command.entries
     private val defaultCommandTriggers = defaultCommands.map { it.trigger }
     private val commandShortcutTriggers = CommandShortcut.entries.map { it.trigger }
 
     private val commandTriggers =
-        chatSettingsDataStore.commands.map { customCommands ->
-            defaultCommandTriggers + commandShortcutTriggers + TwitchCommandRepository.ALL_COMMAND_TRIGGERS + customCommands.map(CustomCommand::trigger)
+        combine(chatSettingsDataStore.commands, developerSettingsDataStore.settings) { customCommands, developerSettings ->
+            val twitchCommandTriggers = TwitchCommandRepository.ALL_COMMAND_TRIGGERS.withoutUnavailable(developerSettings)
+            defaultCommandTriggers + commandShortcutTriggers + twitchCommandTriggers + customCommands.map(CustomCommand::trigger)
         }
 
     init {
@@ -117,7 +122,7 @@ class CommandRepository(
 
         val (trigger, args) = triggerAndArgsOrNull(message) ?: return CommandResult.NotFound
 
-        if (twitchCommandRepository.isIrcCommand(trigger)) {
+        if (twitchCommandRepository.isIrcCommand(trigger) && developerSettingsDataStore.current().chatSendProtocol == ChatSendProtocol.IRC) {
             return CommandResult.IrcCommand
         }
 
@@ -275,23 +280,19 @@ class CommandRepository(
             return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_block_usage))
         }
 
-        val target = args.first().toUserName()
+        val target = args.first().toCommandTargetUserName()
         val targetId =
-            helixApiClient
-                .getUserIdByName(target)
-                .getOrNull() ?: return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_block_not_found, persistentListOf(target.toString())))
-
-        val result = helixApiClient.blockUser(targetId)
-        return when {
-            result.isSuccess -> {
-                ignoresRepository.addUserBlock(targetId, target)
-                CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_block_success, persistentListOf(target.toString())))
+            helixApiClient.getUserIdByName(target).getOrElse {
+                val response = if (it.isUserNotFound) R.string.cmd_block_not_found else R.string.cmd_block_error
+                return CommandResult.AcceptedWithResponse(TextResource.Res(response, persistentListOf(target.toString())))
             }
 
-            else -> {
-                CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_block_error, persistentListOf(target.toString())))
+        val response =
+            when {
+                ignoresRepository.addUserBlock(targetId, target).isSuccess -> R.string.cmd_block_success
+                else -> R.string.cmd_block_error
             }
-        }
+        return CommandResult.AcceptedWithResponse(TextResource.Res(response, persistentListOf(target.toString())))
     }
 
     private suspend fun unblockUserCommand(args: List<String>): CommandResult.AcceptedWithResponse {
@@ -299,31 +300,29 @@ class CommandRepository(
             return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_unblock_usage))
         }
 
-        val target = args.first().toUserName()
+        val target = args.first().toCommandTargetUserName()
         val targetId =
-            helixApiClient
-                .getUserIdByName(target)
-                .getOrNull() ?: return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_unblock_not_found, persistentListOf(target.toString())))
-
-        val result =
-            runCatching {
-                ignoresRepository.removeUserBlock(targetId, target)
-                CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_unblock_success, persistentListOf(target.toString())))
+            helixApiClient.getUserIdByName(target).getOrElse {
+                val response = if (it.isUserNotFound) R.string.cmd_unblock_not_found else R.string.cmd_unblock_error
+                return CommandResult.AcceptedWithResponse(TextResource.Res(response, persistentListOf(target.toString())))
             }
 
-        return result.getOrElse {
-            CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_unblock_error, persistentListOf(target.toString())))
-        }
+        val response =
+            when {
+                ignoresRepository.removeUserBlock(targetId, target).isSuccess -> R.string.cmd_unblock_success
+                else -> R.string.cmd_unblock_error
+            }
+        return CommandResult.AcceptedWithResponse(TextResource.Res(response, persistentListOf(target.toString())))
     }
 
     private suspend fun uptimeCommand(channel: UserName): CommandResult.AcceptedWithResponse {
-        val result =
-            helixApiClient
-                .getStreams(listOf(channel))
-                .getOrNull()
-                ?.getOrNull(0) ?: return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_uptime_not_live))
+        val streams =
+            helixApiClient.getStreams(listOf(channel)).getOrElse {
+                return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_error_unknown))
+            }
+        val stream = streams.firstOrNull() ?: return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_uptime_not_live))
 
-        val uptime = calculateUptime(result.startedAt)
+        val uptime = calculateUptime(stream.startedAt)
         return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_uptime_response, persistentListOf(uptime)))
     }
 
@@ -334,11 +333,17 @@ class CommandRepository(
         val commands =
             twitchCommandRepository
                 .getAvailableCommandTriggers(roomState, userState)
+                .withoutUnavailable(developerSettingsDataStore.current())
                 .plus(defaultCommandTriggers)
                 .plus(commandShortcutTriggers)
                 .joinToString(separator = " ")
 
         return CommandResult.AcceptedWithResponse(TextResource.Res(R.string.cmd_help_response, persistentListOf(commands)))
+    }
+
+    private fun List<String>.withoutUnavailable(settings: DeveloperSettings): List<String> = when {
+        settings.shouldUseIrcWriteConnection -> this
+        else -> this - TwitchCommandRepository.IRC_ONLY_COMMAND_TRIGGERS.toSet()
     }
 
     private fun checkUserCommands(trigger: String): CommandResult {

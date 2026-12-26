@@ -8,11 +8,14 @@ import com.flxrs.dankchat.data.twitch.pubsub.PubSubManager
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.di.READ_CONNECTION
 import com.flxrs.dankchat.di.WRITE_CONNECTION
+import com.flxrs.dankchat.preferences.developer.DeveloperSettingsDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.Named
 import org.koin.core.annotation.Single
@@ -25,11 +28,33 @@ class ChatConnector(
     @Named(WRITE_CONNECTION) private val writeConnection: ChatConnection,
     private val pubSubManager: PubSubManager,
     private val eventSubManager: EventSubManager,
+    private val developerSettingsDataStore: DeveloperSettingsDataStore,
     dispatchersProvider: DispatchersProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchersProvider.default)
     private val connectionState = ConcurrentHashMap<UserName, MutableStateFlow<ConnectionState>>()
     private val remotePushTransition = AtomicReference<Set<UserName>?>(null)
+
+    @Volatile
+    private var connectionsStarted = false
+
+    private val shouldUseWriteConnection: Boolean
+        get() = developerSettingsDataStore.current().shouldUseIrcWriteConnection
+
+    init {
+        scope.launch {
+            developerSettingsDataStore.currentSettings
+                .map { it.shouldUseIrcWriteConnection }
+                .distinctUntilChanged()
+                .collect { shouldUse ->
+                    when {
+                        !connectionsStarted -> Unit
+                        shouldUse -> writeConnection.connect()
+                        else -> writeConnection.close()
+                    }
+                }
+        }
+    }
 
     val readEvents get() = readConnection.messages
     val writeEvents get() = writeConnection.messages
@@ -61,9 +86,12 @@ class ChatConnector(
     private fun connectionStateFlow(channel: UserName) = connectionState.getOrPut(channel) { MutableStateFlow(ConnectionState.DISCONNECTED) }
 
     fun connectAndJoin(channels: List<UserName>) {
+        connectionsStarted = true
         if (!readConnection.connected.value) {
             readConnection.connect()
-            writeConnection.connect()
+            if (shouldUseWriteConnection) {
+                writeConnection.connect()
+            }
 
             if (channels.isNotEmpty()) {
                 readConnection.joinChannels(channels)
@@ -82,7 +110,9 @@ class ChatConnector(
 
     fun reconnect(reconnectPubsub: Boolean = true) {
         readConnection.reconnect()
-        writeConnection.reconnect()
+        if (shouldUseWriteConnection) {
+            writeConnection.reconnect()
+        }
 
         if (reconnectPubsub) {
             pubSubManager.reconnect()
@@ -92,7 +122,9 @@ class ChatConnector(
 
     fun reconnectIfNecessary() {
         readConnection.reconnectIfNecessary()
-        writeConnection.reconnectIfNecessary()
+        if (shouldUseWriteConnection) {
+            writeConnection.reconnectIfNecessary()
+        }
         pubSubManager.reconnectIfNecessary()
         eventSubManager.reconnectIfNecessary()
     }
@@ -142,7 +174,6 @@ class ChatConnector(
 
     fun partChannel(channel: UserName) {
         scope.launch { readConnection.partChannel(channel) }
-        pubSubManager.removeChannel(channel)
         eventSubManager.removeChannel(channel)
     }
 

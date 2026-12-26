@@ -57,7 +57,7 @@ class TwitchWebGqlClient(
         ready.value = false
         webView = null
         view.removeJavascriptInterface(BRIDGE_NAME)
-        pending.values.forEach { it.completeExceptionally(TwitchWebGqlException.Unavailable) }
+        pending.values.forEach { it.completeExceptionally(TwitchWebGqlException.Unavailable()) }
         pending.clear()
     }
 
@@ -79,8 +79,8 @@ class TwitchWebGqlClient(
                 }
             val encoded = json.encodeToString(JsonObject.serializer(), request)
             withContext(dispatchersProvider.main) {
-                val activeView = webView ?: throw TwitchWebGqlException.Unavailable
-                if (!activeView.url.isTwitchWebUrl()) throw TwitchWebGqlException.Unavailable
+                val activeView = webView ?: throw TwitchWebGqlException.Unavailable()
+                if (!activeView.url.isTwitchWebUrl()) throw TwitchWebGqlException.Unavailable()
                 logger.info { "Executing Twitch GQL request" }
                 activeView.evaluateJavascript(createExecutionScript(encoded), null)
             }
@@ -131,7 +131,7 @@ data class TwitchWebGqlResponse(
 sealed class TwitchWebGqlException(
     message: String,
 ) : Exception(message) {
-    data object Unavailable : TwitchWebGqlException("Twitch web session is unavailable")
+    class Unavailable : TwitchWebGqlException("Twitch web session is unavailable")
 
     class RequestFailed(
         message: String,

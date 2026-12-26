@@ -1,5 +1,6 @@
 package com.flxrs.dankchat.data.twitch.command
 
+import androidx.annotation.StringRes
 import com.flxrs.dankchat.R
 import com.flxrs.dankchat.data.DisplayName
 import com.flxrs.dankchat.data.UserId
@@ -18,11 +19,12 @@ import com.flxrs.dankchat.data.api.helix.dto.ShieldModeRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.WarnRequestDataDto
 import com.flxrs.dankchat.data.api.helix.dto.WarnRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.WhisperRequestDto
+import com.flxrs.dankchat.data.api.helix.isUserNotFound
 import com.flxrs.dankchat.data.auth.AuthDataStore
 import com.flxrs.dankchat.data.repo.ShieldModeRepository
 import com.flxrs.dankchat.data.repo.chat.UserState
 import com.flxrs.dankchat.data.repo.command.CommandResult
-import com.flxrs.dankchat.data.toUserName
+import com.flxrs.dankchat.data.toCommandTargetUserName
 import com.flxrs.dankchat.data.twitch.message.RoomState
 import com.flxrs.dankchat.utils.DateTimeUtils
 import com.flxrs.dankchat.utils.TextResource
@@ -168,8 +170,8 @@ class TwitchCommandRepository(
 
         val targetName = args[0]
         val targetId =
-            helixApiClient.getUserIdByName(targetName.toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserIdByName(targetName.toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_whisper))
             }
         val request = WhisperRequestDto(args.drop(1).joinToString(separator = " "))
         val result = helixApiClient.postWhisper(currentUserId, targetId, request)
@@ -293,8 +295,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_mod_add))
             }
 
         val targetId = target.id
@@ -318,8 +320,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_mod_remove))
             }
 
         val targetId = target.id
@@ -365,8 +367,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_vip_add))
             }
 
         val targetId = target.id
@@ -390,8 +392,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_vip_remove))
             }
 
         val targetId = target.id
@@ -416,8 +418,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_ban))
             }
 
         if (target.id == currentUserId) {
@@ -451,8 +453,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_warn))
             }
         val reason = args.drop(1).joinToString(separator = " ")
         val request = WarnRequestDto(WarnRequestDataDto(target.id, reason))
@@ -476,8 +478,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_unban))
             }
 
         val targetId = target.id
@@ -502,8 +504,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_timeout))
             }
 
         if (target.id == currentUserId) {
@@ -647,8 +649,9 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_raid_invalid_username, persistentListOf(args.first())))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                val notFound = TextResource.Res(R.string.cmd_raid_invalid_username, persistentListOf(args.first()))
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_raid, notFound))
             }
 
         return helixApiClient.postRaid(context.channelId, target.id).fold(
@@ -681,8 +684,7 @@ class TwitchCommandRepository(
         val durationArg = args.joinToString(separator = " ").ifBlank { null }
         val duration =
             durationArg?.let {
-                val seconds = DateTimeUtils.durationToSeconds(it) ?: return CommandResult.AcceptedTwitchCommand(command, response = usage)
-                seconds / 60
+                DateTimeUtils.durationToMinutes(it) ?: return CommandResult.AcceptedTwitchCommand(command, response = usage)
             }
 
         if (duration != null && duration == context.roomState.followerModeDuration) {
@@ -847,8 +849,8 @@ class TwitchCommandRepository(
         }
 
         val target =
-            helixApiClient.getUserByName(args.first().toUserName()).getOrElse {
-                return CommandResult.AcceptedTwitchCommand(command, response = TextResource.Res(R.string.cmd_error_no_user_matching))
+            helixApiClient.getUserByName(args.first().toCommandTargetUserName()).getOrElse {
+                return CommandResult.AcceptedTwitchCommand(command, response = it.toUserLookupResponse(command, R.string.cmd_fail_shoutout))
             }
 
         return helixApiClient.postShoutout(context.channelId, target.id, currentUserId).fold(
@@ -883,6 +885,15 @@ class TwitchCommandRepository(
                 CommandResult.AcceptedTwitchCommand(command, response)
             },
         )
+    }
+
+    private fun Throwable.toUserLookupResponse(
+        command: TwitchCommand,
+        @StringRes failure: Int,
+        notFound: TextResource = TextResource.Res(R.string.cmd_error_no_user_matching),
+    ): TextResource = when {
+        isUserNotFound -> notFound
+        else -> TextResource.Res(failure, persistentListOf(toErrorMessage(command)))
     }
 
     private fun Throwable.toErrorMessage(
@@ -1050,6 +1061,8 @@ class TwitchCommandRepository(
         // `/`- or `.`-prefixed input that Twitch would post verbatim as a chat message,
         // allowing "/me", dot-only messages and escaped variants like "/ text" or ". text"
         private val UNKNOWN_COMMAND_REGEX = """^(?:\.(?!\.|$)|/)(?!me(?:\s|$)|\s)""".toRegex(RegexOption.IGNORE_CASE)
+
+        val IRC_ONLY_COMMAND_TRIGGERS = asCommandTriggers("disconnect")
 
         fun isUnknownCommand(message: String): Boolean = UNKNOWN_COMMAND_REGEX.containsMatchIn(message)
 

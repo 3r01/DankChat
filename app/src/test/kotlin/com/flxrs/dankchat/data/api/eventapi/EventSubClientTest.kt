@@ -4,19 +4,26 @@ import com.flxrs.dankchat.data.api.eventapi.dto.EventSubSubscriptionRequestDto
 import com.flxrs.dankchat.data.api.eventapi.dto.EventSubSubscriptionResponseDto
 import com.flxrs.dankchat.data.api.eventapi.dto.EventSubSubscriptionResponseListDto
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
+import com.flxrs.dankchat.data.api.helix.HelixApiException
+import com.flxrs.dankchat.data.api.helix.HelixError
 import com.flxrs.dankchat.data.toUserId
 import com.flxrs.dankchat.data.toUserName
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.utils.ForegroundServiceState
+import com.flxrs.dankchat.utils.extensions.runCatchingCancellable
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -35,6 +42,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal class EventSubClientTest {
@@ -55,6 +63,7 @@ internal class EventSubClientTest {
             coerceInputValues = true
         }
     private val topic = EventSubTopic.ChannelModerate("channel".toUserName(), "1".toUserId(), "2".toUserId())
+    private val otherTopic = EventSubTopic.ChannelModerate("other".toUserName(), "3".toUserId(), "2".toUserId())
     private val subscriptionRequests = CopyOnWriteArrayList<EventSubSubscriptionRequestDto>()
     private val sockets = CopyOnWriteArrayList<WebSocket>()
     private val closedSockets = CopyOnWriteArrayList<WebSocket>()
@@ -63,13 +72,19 @@ internal class EventSubClientTest {
     @Volatile
     private var keepAliveSeconds = 10
 
+    @Volatile
+    private var beforeSubscriptionResponse: suspend (EventSubSubscriptionRequestDto) -> Unit = {}
+
     private val helixApiClient: HelixApiClient =
         mockk {
-            coEvery { postEventSubSubscription(any()) } answers {
+            coEvery { postEventSubSubscription(any()) } coAnswers {
                 val request = firstArg<EventSubSubscriptionRequestDto>()
                 subscriptionRequests += request
                 val subscription: EventSubSubscriptionResponseDto = mockk { every { id } returns "sub-${request.transport.sessionId}" }
-                Result.success(EventSubSubscriptionResponseListDto(data = listOf(subscription), total = 1, totalCost = 0, maxTotalCost = 0))
+                runCatchingCancellable {
+                    beforeSubscriptionResponse(request)
+                    EventSubSubscriptionResponseListDto(data = listOf(subscription), total = 1, totalCost = 0, maxTotalCost = 0)
+                }
             }
         }
 
@@ -112,7 +127,7 @@ internal class EventSubClientTest {
                 }
             }
         server.start()
-        client = EventSubClient(helixApiClient, json, ForegroundServiceState(), httpClient, dispatchers, defaultUrl = serverUrl(WS_PATH, scheme = "ws"))
+        client = EventSubClient(helixApiClient, json, ForegroundServiceState(), httpClient, dispatchers, defaultUrl = serverUrl(WS_PATH, scheme = "ws"), subscribeRetryDelay = 5.milliseconds)
     }
 
     @AfterEach
@@ -134,6 +149,17 @@ internal class EventSubClientTest {
                 client.state.first { it == EventSubClientState.Connected("session-2") }
                 awaitSubscribed("session-2")
             }
+        }
+    }
+
+    @Test
+    fun `reconnectIfNecessary without wanted topics does not connect`() = runTest {
+        withContext(Dispatchers.Default) {
+            client.reconnectIfNecessary()
+
+            delay(1.seconds)
+            assertEquals(0, server.requestCount)
+            assertEquals(EventSubClientState.Disconnected, client.state.value)
         }
     }
 
@@ -211,6 +237,159 @@ internal class EventSubClientTest {
         }
     }
 
+    @Test
+    fun `subscription answered after a reconnect is made again for the new session`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                val response = holdResponse("session-1")
+                launch { client.subscribe(topic) }
+                awaitCondition { subscriptionRequests.isNotEmpty() }
+
+                sockets.last().close(4000, "internal server error")
+                client.state.first { it == EventSubClientState.Connected("session-2") }
+                response.complete(Unit)
+
+                awaitSubscribed("session-2")
+                assertEquals(listOf("sub-session-2"), client.topics.value.map { it.id })
+            }
+        }
+    }
+
+    @Test
+    fun `subscription answered after closing does not block a later one`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                val response = holdResponse("session-1")
+                val pending = launch { client.subscribe(topic) }
+                awaitCondition { subscriptionRequests.isNotEmpty() }
+
+                client.closeAndClearTopics()
+                response.complete(Unit)
+                pending.join()
+
+                assertTrue(client.topics.value.isEmpty())
+                client.subscribe(topic)
+                awaitSubscribed("session-2")
+            }
+        }
+    }
+
+    @Test
+    fun `subscription answered after a migration is kept`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                val response = holdResponse("session-1")
+                launch { client.subscribe(topic) }
+                awaitCondition { subscriptionRequests.isNotEmpty() }
+
+                sockets.last().send(reconnect(serverUrl(WS_PATH, scheme = "WS")))
+                client.state.first { it == EventSubClientState.Connected("session-2") }
+                response.complete(Unit)
+
+                awaitSubscribed("session-1")
+                assertEquals(1, subscriptionRequests.size)
+            }
+        }
+    }
+
+    @Test
+    fun `failing subscription is retried until it succeeds`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                beforeSubscriptionResponse = {
+                    if (subscriptionRequests.size <= FAILED_REQUESTS) {
+                        throw HelixApiException(HelixError.Forwarded, HttpStatusCode.TooManyRequests, url = null)
+                    }
+                }
+
+                client.subscribe(topic)
+
+                awaitSubscribed("session-1")
+                assertEquals(FAILED_REQUESTS + 1, subscriptionRequests.size)
+            }
+        }
+    }
+
+    @Test
+    fun `channel removed while disconnected is not subscribed again`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                client.subscribe(topic)
+                client.subscribe(otherTopic)
+                sockets.last().close(4000, "internal server error")
+                client.topics.first { it.isEmpty() }
+
+                client.unsubscribe(topic.channel)
+
+                awaitSubscribed("session-2")
+                delay(500)
+                assertEquals(listOf<EventSubTopic>(otherTopic), client.topics.value.map { it.topic })
+            }
+        }
+    }
+
+    @Test
+    fun `channel removed while its subscription is pending is unsubscribed`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                coEvery { helixApiClient.deleteEventSubSubscription(any()) } returns Result.success(Unit)
+                val response = holdResponse("session-1")
+                launch { client.subscribe(topic) }
+                awaitCondition { subscriptionRequests.isNotEmpty() }
+
+                val removal = launch { client.unsubscribe(topic.channel) }
+                delay(100)
+                response.complete(Unit)
+                removal.join()
+
+                coVerify { helixApiClient.deleteEventSubSubscription("sub-session-1") }
+                assertTrue(client.topics.value.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `subscription is kept when unsubscribing fails`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                coEvery { helixApiClient.deleteEventSubSubscription(any()) } returns
+                    Result.failure(HelixApiException(HelixError.Forwarded, HttpStatusCode.InternalServerError, url = null))
+                client.subscribe(topic)
+                client.unsubscribe(topic.channel)
+
+                client.subscribe(topic)
+
+                assertEquals(listOf<EventSubTopic>(topic), client.topics.value.map { it.topic })
+                assertEquals(1, subscriptionRequests.size)
+            }
+        }
+    }
+
+    @Test
+    fun `subscription that no longer exists on Twitch is removed`() = runTest {
+        withContext(Dispatchers.Default) {
+            withTimeout(15.seconds) {
+                coEvery { helixApiClient.deleteEventSubSubscription(any()) } returns
+                    Result.failure(HelixApiException(HelixError.Forwarded, HttpStatusCode.NotFound, url = null))
+                client.subscribe(topic)
+
+                client.unsubscribe(topic.channel)
+
+                assertTrue(client.topics.value.isEmpty())
+            }
+        }
+    }
+
+    private fun holdResponse(sessionId: String): CompletableDeferred<Unit> {
+        val response = CompletableDeferred<Unit>()
+        beforeSubscriptionResponse = { request ->
+            if (request.transport.sessionId == sessionId) {
+                response.await()
+            }
+        }
+        return response
+    }
+
     private suspend fun awaitSubscribed(sessionId: String) {
         client.topics.first { topics -> topics.any { it.id == "sub-$sessionId" } }
         assertTrue(subscriptionRequests.any { it.transport.sessionId == sessionId })
@@ -237,6 +416,7 @@ internal class EventSubClientTest {
 
     private companion object {
         const val WS_PATH = "/ws"
+        const val FAILED_REQUESTS = 10
         const val TIMESTAMP = "2026-10-24T12:00:00.000000000Z"
     }
 }

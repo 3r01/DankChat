@@ -1,5 +1,6 @@
 package com.flxrs.dankchat.data.api.eventapi
 
+import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.api.eventapi.dto.messages.EventSubMessageDto
 import com.flxrs.dankchat.data.api.eventapi.dto.messages.KeepAliveMessageDto
 import com.flxrs.dankchat.data.api.eventapi.dto.messages.NotificationMessageDto
@@ -13,6 +14,7 @@ import com.flxrs.dankchat.data.api.eventapi.dto.messages.notification.ChannelCha
 import com.flxrs.dankchat.data.api.eventapi.dto.messages.notification.ChannelModerateDto
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
 import com.flxrs.dankchat.data.api.helix.HelixApiException
+import com.flxrs.dankchat.data.api.recoverNotFoundWith
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.utils.ForegroundServiceState
 import com.flxrs.dankchat.utils.webSocketCoroutineExceptionHandler
@@ -57,6 +59,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import java.io.IOException
 import kotlin.random.Random
 import kotlin.random.nextLong
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private val logger = KotlinLogging.logger("EventSubClient")
@@ -69,6 +72,7 @@ class EventSubClient(
     httpClient: HttpClient,
     dispatchersProvider: DispatchersProvider,
     private val defaultUrl: String = DEFAULT_URL,
+    private val subscribeRetryDelay: Duration = SUBSCRIBE_RETRY_DELAY,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchersProvider.io)
     private var session: DefaultClientWebSocketSession? = null
@@ -78,6 +82,12 @@ class EventSubClient(
     private val wantedSubscriptions = ConcurrentSet<EventSubTopic>()
     private val subscriptions = MutableStateFlow<Set<SubscribedTopic>>(emptySet())
     private val subscriptionMutex = Mutex()
+
+    // Guarded by subscriptionMutex
+    private val subscriptionRetryJobs = mutableMapOf<EventSubTopic, Job>()
+
+    // Sessions whose subscriptions are still alive, a migration carries them over from the old session
+    private val liveSessionIds = mutableSetOf<String>()
     private val _state = MutableStateFlow<EventSubClientState>(EventSubClientState.Disconnected)
 
     private val eventsChannel = Channel<EventSubMessage>(Channel.UNLIMITED)
@@ -113,7 +123,7 @@ class EventSubClient(
             else -> {
                 previousConnectionJob = null
                 connectionJob?.cancel()
-                subscriptions.update { emptySet() }
+                clearSubscriptions()
                 _state.update { EventSubClientState.Connecting }
             }
         }
@@ -124,9 +134,9 @@ class EventSubClient(
             var isMigration = twitchReconnect
             var sessionId: String? = null
             var keepAliveTimeout = DEFAULT_KEEPALIVE_TIMEOUT
-            // The counter saturates at the max, so like IRC this keeps retrying with a capped delay
+            // Retries never give up, the counter only caps the delay
             var retryCount = 1
-            while (retryCount <= RECONNECT_MAX_ATTEMPTS) {
+            while (true) {
                 try {
                     client.webSocket(currentUrl) {
                         session = this
@@ -174,6 +184,7 @@ class EventSubClient(
                                         ?.let { keepAliveTimeout = (it * 2).seconds }
                                     logger.info { "[EventSub]($sessionId) received welcome message, status=${message.payload.session.status}" }
                                     emitSystemMessage(message = "[EventSub]($sessionId) received welcome message, status=${message.payload.session.status}")
+                                    onSessionStarted(message.payload.session.id, isMigration)
                                     _state.update { EventSubClientState.Connected(message.payload.session.id) }
 
                                     if (isMigration) {
@@ -183,7 +194,7 @@ class EventSubClient(
 
                                     scope.launch {
                                         wantedSubscriptions.forEach {
-                                            subscribe(it)
+                                            subscribeIfWanted(it)
                                         }
                                     }
                                 }
@@ -239,28 +250,25 @@ class EventSubClient(
                 val jitter = Random.nextLong(0L..MAX_JITTER)
                 val reconnectDelay = RECONNECT_BASE_DELAY * (1 shl (retryCount - 1))
                 delay(reconnectDelay + jitter)
-                retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_ATTEMPTS)
+                retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_BACKOFF_STEPS)
                 logger.info { "[EventSub] attempting to reconnect #$retryCount.." }
                 emitSystemMessage(message = "[EventSub] attempting to reconnect #$retryCount..")
             }
-
-            logger.error { "[EventSub] connection failed after $retryCount retries, cleaning up.." }
-            emitSystemMessage(message = "[EventSub] connection failed after $retryCount retries, cleaning up..")
-            _state.update { EventSubClientState.Failed }
-            subscriptions.update { emptySet() }
-            session = null
         }
     }
 
-    suspend fun subscribe(
+    suspend fun subscribe(topic: EventSubTopic) {
+        wantedSubscriptions += topic
+        subscribeIfWanted(topic)
+    }
+
+    private suspend fun subscribeIfWanted(
         topic: EventSubTopic,
         attempt: Int = 1,
     ): Unit = subscriptionMutex.withLock {
-        when {
-            attempt == 1 -> wantedSubscriptions += topic
-
-            // topic was unsubscribed while a retry was pending
-            topic !in wantedSubscriptions -> return@withLock
+        if (topic !in wantedSubscriptions) {
+            // topic was unsubscribed while this attempt was waiting
+            return@withLock
         }
         if (subscriptions.value.any { it.topic == topic }) {
             // already subscribed, nothing to do
@@ -269,7 +277,7 @@ class EventSubClient(
 
         // check state, if we are not connected, we need to start a connection
         val current = state.value
-        if (current is EventSubClientState.Disconnected || current is EventSubClientState.Failed) {
+        if (current is EventSubClientState.Disconnected) {
             logger.debug { "[EventSub] is not connected, connecting" }
             connect()
         }
@@ -286,12 +294,8 @@ class EventSubClient(
                 .getOrElse {
                     logger.error { "[EventSub] failed to subscribe: $it" }
                     emitSystemMessage(message = "[EventSub] failed to subscribe: $it")
-                    if (it.isTransient() && attempt < SUBSCRIBE_MAX_ATTEMPTS) {
-                        scope.launch {
-                            delay(SUBSCRIBE_RETRY_DELAY * attempt)
-                            logger.info { "[EventSub] retrying subscription to ${topic.shortFormatted()}, attempt ${attempt + 1}" }
-                            subscribe(topic, attempt + 1)
-                        }
+                    if (it.isTransient()) {
+                        scheduleSubscriptionRetry(topic, connectedState.sessionId, attempt)
                     }
                     return@withLock
                 }
@@ -302,20 +306,52 @@ class EventSubClient(
             return@withLock
         }
 
+        if (!addSubscription(connectedState.sessionId, SubscribedTopic(subscription, topic))) {
+            logger.info { "[EventSub] discarding subscription to ${topic.shortFormatted()}, its session has ended" }
+            return@withLock
+        }
+
         logger.debug { "[EventSub] subscribed to $topic" }
         emitSystemMessage(message = "[EventSub] subscribed to ${topic.shortFormatted()}")
-        subscriptions.update { it + SubscribedTopic(subscription, topic) }
     }
 
-    suspend fun unsubscribe(topic: SubscribedTopic) {
-        wantedSubscriptions -= topic.topic
+    private fun scheduleSubscriptionRetry(
+        topic: EventSubTopic,
+        sessionId: String,
+        attempt: Int,
+    ) {
+        val retryDelay = subscribeRetryDelay * (1 shl (attempt - 1).coerceAtMost(SUBSCRIBE_RETRY_MAX_BACKOFF_STEPS))
+        val retryJob =
+            scope.launch {
+                delay(retryDelay)
+                // A new session subscribes to all wanted topics on its own
+                if (isSessionLive(sessionId)) {
+                    logger.info { "[EventSub] retrying subscription to ${topic.shortFormatted()}, attempt ${attempt + 1}" }
+                    subscribeIfWanted(topic, attempt + 1)
+                }
+            }
+        subscriptionRetryJobs.put(topic, retryJob)?.cancel()
+    }
+
+    suspend fun unsubscribe(channel: UserName) {
+        // Topics without a subscription yet must not be subscribed by a pending attempt or the next session
+        wantedSubscriptions.removeAll { it.channel == channel }
+        subscriptionMutex.withLock {
+            subscriptions.value
+                .filter { it.topic.channel == channel && it.topic !in wantedSubscriptions }
+                .forEach { deleteSubscription(it) }
+        }
+    }
+
+    private suspend fun deleteSubscription(topic: SubscribedTopic) {
         helixApiClient
             .deleteEventSubSubscription(topic.id)
+            .recoverNotFoundWith(Unit)
             .getOrElse {
-                // TODO: handle errors, maybe retry?
+                // Still active on Twitch, a later subscribe has to find it instead of creating it again
                 logger.error { "[EventSub] failed to unsubscribe: $it" }
                 emitSystemMessage(message = "[EventSub] failed to unsubscribe: $it")
-                return@getOrElse
+                return
             }
 
         logger.debug { "[EventSub] unsubscribed from $topic" }
@@ -329,7 +365,7 @@ class EventSubClient(
         connectionJob?.cancel()
         connectionJob = null
         wantedSubscriptions.clear()
-        subscriptions.update { emptySet() }
+        clearSubscriptions()
         _state.update { EventSubClientState.Disconnected }
     }
 
@@ -342,6 +378,11 @@ class EventSubClient(
 
     fun reconnectIfNecessary() {
         if (session?.isActive == true && session?.incoming?.isClosedForReceive == false) {
+            return
+        }
+
+        // Subscribing connects on its own, a session without topics has nothing to deliver
+        if (wantedSubscriptions.isEmpty()) {
             return
         }
 
@@ -468,9 +509,42 @@ class EventSubClient(
 
         // A migration that fails before its welcome falls back to a fresh session, the old one would duplicate notifications
         closePreviousConnection()
-        subscriptions.update { emptySet() }
+        clearSubscriptions()
         _state.update { EventSubClientState.Disconnected }
         return true
+    }
+
+    @Synchronized
+    private fun onSessionStarted(
+        sessionId: String,
+        isMigration: Boolean,
+    ) {
+        if (!isMigration) {
+            clearSubscriptions()
+        }
+        liveSessionIds += sessionId
+    }
+
+    @Synchronized
+    private fun isSessionLive(sessionId: String): Boolean = sessionId in liveSessionIds
+
+    @Synchronized
+    private fun addSubscription(
+        sessionId: String,
+        subscription: SubscribedTopic,
+    ): Boolean {
+        if (sessionId !in liveSessionIds) {
+            return false
+        }
+
+        subscriptions.update { it + subscription }
+        return true
+    }
+
+    @Synchronized
+    private fun clearSubscriptions() {
+        liveSessionIds.clear()
+        subscriptions.update { emptySet() }
     }
 
     @Synchronized
@@ -524,9 +598,9 @@ class EventSubClient(
         const val SEEN_NOTIFICATION_IDS_LIMIT = 1_000
         const val MAX_JITTER = 250L
         const val RECONNECT_BASE_DELAY = 1_000L
-        const val RECONNECT_MAX_ATTEMPTS = 6
+        const val RECONNECT_MAX_BACKOFF_STEPS = 6
         val DEFAULT_KEEPALIVE_TIMEOUT = 60.seconds
-        const val SUBSCRIBE_MAX_ATTEMPTS = 3
+        const val SUBSCRIBE_RETRY_MAX_BACKOFF_STEPS = 6
         val SUBSCRIPTION_TIMEOUT = 5.seconds
         val SUBSCRIBE_RETRY_DELAY = 5.seconds
     }

@@ -41,6 +41,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -191,42 +192,44 @@ private fun DeveloperSettingsContent(
                             sheetState = sheetState,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
-                            if (logFiles.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.preference_log_viewer_empty),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(16.dp),
-                                )
-                            } else {
-                                logFiles.forEach { file ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    scope.launch {
-                                                        sheetState.hide()
-                                                        dismiss()
-                                                    }
-                                                    onOpenLogViewer(file.name)
-                                                }.padding(horizontal = 16.dp, vertical = 14.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Description,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                        )
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                if (logFiles.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.preference_log_viewer_empty),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                } else {
+                                    logFiles.forEach { file ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        scope.launch {
+                                                            sheetState.hide()
+                                                            dismiss()
+                                                        }
+                                                        onOpenLogViewer(file.name)
+                                                    }.padding(horizontal = 16.dp, vertical = 14.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Description,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Text(
+                                                text = file.name,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                            )
+                                        }
                                     }
                                 }
+                                Spacer(Modifier.height(32.dp))
                             }
-                            Spacer(Modifier.height(32.dp))
                         }
                     }
                 }
@@ -264,7 +267,7 @@ private fun DeveloperSettingsContent(
                                             modifier = Modifier.padding(16.dp),
                                         )
                                     } else {
-                                        Column {
+                                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                                             TextButton(
                                                 onClick = { confirmationState = CrashDeleteConfirmation.All },
                                                 modifier = Modifier
@@ -318,7 +321,7 @@ private fun DeveloperSettingsContent(
 
                                 is CrashDeleteConfirmation.All -> {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
                                         verticalArrangement = Arrangement.spacedBy(16.dp),
                                     ) {
                                         Text(
@@ -462,40 +465,42 @@ private fun CustomRecentMessagesHostBottomSheet(
         onDismissRequest = { onInteraction(DeveloperSettingsInteraction.CustomRecentMessagesHost(host)) },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Text(
-            text = stringResource(R.string.preference_rm_host_title),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.titleLarge,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        )
-        TextButton(
-            onClick = { host = DeveloperSettings.RM_HOST_DEFAULT },
-            content = { Text(stringResource(R.string.reset)) },
-            modifier =
-                Modifier
-                    .align(Alignment.End)
-                    .padding(horizontal = 16.dp),
-        )
-        OutlinedTextField(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            value = host,
-            onValueChange = { host = it },
-            label = { Text(stringResource(R.string.host)) },
-            maxLines = 1,
-            keyboardOptions =
-                KeyboardOptions(
-                    imeAction = ImeAction.Done,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Uri,
-                ),
-        )
-        Spacer(Modifier.height(64.dp))
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Text(
+                text = stringResource(R.string.preference_rm_host_title),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleLarge,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            )
+            TextButton(
+                onClick = { host = DeveloperSettings.RM_HOST_DEFAULT },
+                content = { Text(stringResource(R.string.reset)) },
+                modifier =
+                    Modifier
+                        .align(Alignment.End)
+                        .padding(horizontal = 16.dp),
+            )
+            OutlinedTextField(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                value = host,
+                onValueChange = { host = it },
+                label = { Text(stringResource(R.string.host)) },
+                maxLines = 1,
+                keyboardOptions =
+                    KeyboardOptions(
+                        imeAction = ImeAction.Done,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                    ),
+            )
+            Spacer(Modifier.height(64.dp))
+        }
     }
 }
 
@@ -530,7 +535,7 @@ private fun CustomLoginBottomSheet(
         onDismissRequest = onDismissRequest,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Text(
                 text = stringResource(R.string.preference_custom_login_title),
                 textAlign = TextAlign.Center,
@@ -567,7 +572,7 @@ private fun CustomLoginBottomSheet(
             }
 
             var showPassword by remember { mutableStateOf(false) }
-            androidx.compose.material3.OutlinedSecureTextField(
+            OutlinedSecureTextField(
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -654,7 +659,7 @@ private fun ShowScopesBottomSheet(
         sheetState = rememberModalSheetState(),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Text(
                 text = stringResource(R.string.custom_login_required_scopes),
                 textAlign = TextAlign.Center,

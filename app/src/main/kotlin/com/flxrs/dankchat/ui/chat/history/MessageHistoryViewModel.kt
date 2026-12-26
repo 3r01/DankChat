@@ -202,14 +202,17 @@ class MessageHistoryViewModel(
             SearchFilterSuggestions.filter(query, users = userSet, badgeNames = badges).toImmutableList()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), persistentListOf())
 
-    fun setInitialQuery(
+    // Runs again when the sheet is recreated while open, which must not reset what the user picked since
+    fun open(
         openId: Long,
+        channel: HistoryChannel,
         query: String,
     ) {
         if (openId == appliedOpenId) {
             return
         }
         appliedOpenId = openId
+        selectChannel(channel)
 
         if (query.isNotEmpty()) {
             val normalizedQuery = if (query.endsWith(' ')) query else "$query "
@@ -237,13 +240,15 @@ class MessageHistoryViewModel(
                 lastSpaceIndex >= 0 -> currentText.substring(0, lastSpaceIndex + 1)
                 else -> ""
             }
+        // Suggestions match without the negation, so it has to be carried over
+        val negation = currentText.substring(prefix.length).takeWhile { it == '-' || it == '!' }
         val keyword = suggestion.toString()
         val suffix =
             when {
                 keyword.endsWith(':') -> ""
                 else -> " "
             }
-        val newText = prefix + keyword + suffix
+        val newText = prefix + negation + keyword + suffix
         searchFieldState.edit {
             replace(0, length, newText)
             selection = TextRange(newText.length)

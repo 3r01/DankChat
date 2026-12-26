@@ -47,10 +47,13 @@ data class ImageUploaderConfig(
                 }
             }.orEmpty()
 
+    val isCustom: Boolean
+        get() = this != DEFAULT
+
     companion object {
         val DEFAULT =
             ImageUploaderConfig(
-                uploadUrl = "https://kappa.lol/api/upload",
+                uploadUrl = "https://kappalol.com/api/upload",
                 formField = "file",
                 headers = null,
                 imageLinkPattern = "{link}",

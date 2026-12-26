@@ -1,6 +1,5 @@
 package com.flxrs.dankchat.data.twitch.pubsub
 
-import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.ifBlank
 import com.flxrs.dankchat.data.toUserId
 import com.flxrs.dankchat.data.twitch.pubsub.dto.PubSubDataMessage
@@ -19,13 +18,13 @@ import io.ktor.util.collections.ConcurrentSet
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -64,19 +63,20 @@ class PubSubConnection(
 
     private val receiveChannel = Channel<PubSubEvent>(capacity = Channel.BUFFERED)
 
+    @Volatile
     private var awaitingPong = false
 
     // mutated only via PubSubManager (serialized by its mutex), but read concurrently by the message loop
     private val topics = ConcurrentSet<PubSubTopic>()
     private lateinit var currentOAuth: String
-    private val canAcceptTopics: Boolean
-        get() = connected && topics.size < MAX_TOPICS
 
     val connected: Boolean
         get() = session?.isActive == true && session?.incoming?.isClosedForReceive == false
 
     val hasTopics: Boolean
         get() = topics.isNotEmpty()
+    val listenedTopics: Set<PubSubTopic>
+        get() = topics.toSet()
     val events =
         receiveChannel.receiveAsFlow().distinctUntilChanged { old, new ->
             // Pin updates carry no payload, so consecutive ones are equal but still distinct events
@@ -90,7 +90,6 @@ class PubSubConnection(
         }
 
         currentOAuth = oAuth
-        awaitingPong = false
 
         val (possibleTopics, remainingTopics) = initialTopics.splitAt(MAX_TOPICS)
         topics.clear()
@@ -100,22 +99,26 @@ class PubSubConnection(
         connectionJob =
             scope.launch(webSocketCoroutineExceptionHandler("PubSub $tag")) {
                 var retryCount = 1
-                while (retryCount <= RECONNECT_MAX_ATTEMPTS) {
+                while (true) {
                     var serverRequestedReconnect = false
                     try {
                         client.webSocket(PUBSUB_URL) {
                             session = this
                             retryCount = 1
+                            // A pong still pending from the previous session never arrives
+                            awaitingPong = false
                             receiveChannel.trySend(PubSubEvent.Connected)
                             logger.info { "[PubSub $tag] connected" }
 
-                            possibleTopics
+                            // Topics change while connected, every session listens to the current ones
+                            val sessionTopics = topics.toSet()
+                            sessionTopics
                                 .toRequestMessages()
                                 .forEach { send(Frame.Text(it)) }
-                            logger.debug { "[PubSub $tag] sent LISTEN for ${possibleTopics.size} topics" }
+                            logger.debug { "[PubSub $tag] sent LISTEN for ${sessionTopics.size} topics" }
 
                             // PubSub doesn't replay missed pin events, so re-sync pins on every (re)connect
-                            possibleTopics
+                            sessionTopics
                                 .filterIsInstance<PubSubTopic.PinnedChatUpdates>()
                                 .forEach { topic ->
                                     val resync = PubSubMessage.PinnedChatUpdate(channelName = topic.channelName, removed = false)
@@ -151,14 +154,24 @@ class PubSubConnection(
                         session = null
                         receiveChannel.trySend(PubSubEvent.Closed)
 
-                        if (!serverRequestedReconnect) {
-                            logger.info { "[PubSub $tag] connection closed" }
-                            return@launch
+                        when {
+                            serverRequestedReconnect -> {
+                                logger.info { "[PubSub $tag] reconnecting after server request" }
+                            }
+
+                            !serviceActive.value -> {
+                                logger.info { "[PubSub $tag] connection closed, foreground service inactive, not retrying" }
+                                return@launch
+                            }
+
+                            else -> {
+                                logger.info { "[PubSub $tag] connection closed by the server, reconnecting" }
+                                delay(RECONNECT_BASE_DELAY + randomJitter())
+                            }
                         }
-                        logger.info { "[PubSub $tag] reconnecting after server request" }
-                    } catch (t: CancellationException) {
-                        throw t
                     } catch (t: Throwable) {
+                        // Ktor also throws a CancellationException for a send on a closed socket, that one has to be retried
+                        ensureActive()
                         logger.error { "[PubSub $tag] connection failed: $t" }
                         session = null
                         receiveChannel.trySend(PubSubEvent.Closed)
@@ -172,29 +185,28 @@ class PubSubConnection(
                         val jitter = randomJitter()
                         val reconnectDelay = RECONNECT_BASE_DELAY * (1 shl (retryCount - 1))
                         delay(reconnectDelay + jitter)
-                        retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_ATTEMPTS)
+                        retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_BACKOFF_STEPS)
                     }
                 }
-
-                logger.error { "[PubSub $tag] connection failed after $RECONNECT_MAX_ATTEMPTS retries" }
-                session = null
             }
 
         return remainingTopics.toSet()
     }
 
+    // Topics added before a session exists are listened to once it is established
     fun listen(newTopics: Set<PubSubTopic>): Set<PubSubTopic> {
-        if (!canAcceptTopics) {
+        if (newTopics.isEmpty() || topics.size >= MAX_TOPICS) {
             return newTopics
         }
 
         val (possibleTopics, remainingTopics) = (topics + newTopics).splitAt(MAX_TOPICS)
         val needsListen = (possibleTopics - topics)
-        topics.addAll(needsListen)
-
-        if (needsListen.isNotEmpty()) {
-            logger.debug { "[PubSub $tag] listening to ${needsListen.size} new topics" }
+        if (needsListen.isEmpty()) {
+            return remainingTopics.toSet()
         }
+
+        topics.addAll(needsListen)
+        logger.debug { "[PubSub $tag] listening to ${needsListen.size} new topics" }
         val currentSession = session
         needsListen
             .toRequestMessages()
@@ -203,11 +215,6 @@ class PubSubConnection(
             }
 
         return remainingTopics.toSet()
-    }
-
-    fun unlistenByChannel(channel: UserName) {
-        val toUnlisten = topics.filter { it.channelName == channel }
-        unlisten(toUnlisten.toSet())
     }
 
     fun close() {
@@ -234,13 +241,14 @@ class PubSubConnection(
         reconnect()
     }
 
-    private fun unlisten(toUnlisten: Set<PubSubTopic>) {
+    fun unlisten(toUnlisten: Set<PubSubTopic>) {
         val foundTopics = topics.filter { it in toUnlisten }.toSet()
-        topics.removeAll(foundTopics)
-
-        if (foundTopics.isNotEmpty()) {
-            logger.debug { "[PubSub $tag] unlistening from ${foundTopics.size} topics" }
+        if (foundTopics.isEmpty()) {
+            return
         }
+
+        topics.removeAll(foundTopics)
+        logger.debug { "[PubSub $tag] unlistening from ${foundTopics.size} topics" }
         val currentSession = session
         foundTopics
             .toRequestMessages(type = "UNLISTEN")
@@ -424,9 +432,9 @@ class PubSubConnection(
         const val MAX_CONNECTIONS = 10
         private const val MAX_JITTER = 250L
         private val RECONNECT_BASE_DELAY = 1.seconds
-        private const val RECONNECT_MAX_ATTEMPTS = 6
+        private const val RECONNECT_MAX_BACKOFF_STEPS = 6
         private val PING_INTERVAL = 5.minutes
-        private const val PING_PAYLOAD = "{\"type\":\"PING\"}"
+        private const val PING_PAYLOAD = """{"type":"PING"}"""
         private const val PUBSUB_URL = "wss://pubsub-edge.twitch.tv"
         private val POINT_REDEMPTION_TOPICS = setOf("reward-redeemed", "automatic-reward-redeemed")
     }

@@ -2,6 +2,7 @@ package com.flxrs.dankchat.data.api.helix
 
 import com.flxrs.dankchat.data.UserId
 import com.flxrs.dankchat.data.UserName
+import com.flxrs.dankchat.data.api.SKIP_HTTP_LOGGING
 import com.flxrs.dankchat.data.api.eventapi.dto.EventSubSubscriptionRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.AnnouncementRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.BanRequestDto
@@ -32,6 +33,7 @@ import io.ktor.http.contentType
 
 class HelixApi(
     private val ktorClient: HttpClient,
+    private val chatKtorClient: HttpClient,
     private val authDataStore: AuthDataStore,
     private val startupValidationHolder: StartupValidationHolder,
 ) {
@@ -421,6 +423,8 @@ class HelixApi(
         parameter("user_id", userId)
         if (after != null) {
             parameter("after", after)
+            // The follow-up pages only differ in their long cursor, the emote load logs their number once
+            attributes.put(SKIP_HTTP_LOGGING, Unit)
         }
     }
 
@@ -430,7 +434,7 @@ class HelixApi(
         parameter("broadcaster_id", broadcasterId)
     }
 
-    suspend fun postChatMessage(request: SendChatMessageRequestDto): HttpResponse? = ktorClient.post("chat/messages") {
+    suspend fun postChatMessage(request: SendChatMessageRequestDto): HttpResponse? = chatKtorClient.post("chat/messages") {
         val oAuth = getValidToken() ?: return null
         bearerAuth(oAuth)
         contentType(ContentType.Application.Json)

@@ -113,13 +113,13 @@ class DankChatPreferenceStore(
         else -> context.resources.getQuantityString(R.plurals.viewers_and_uptime_with_cateogry, viewers, viewers, category, uptime)
     }
 
-    fun formatViewersStringCompact(
+    fun formatViewersStringShort(
         viewers: Int,
         uptime: String,
         category: String?,
-    ): String = when (category) {
-        null -> context.getString(R.string.viewers_and_uptime_compact, viewers, uptime)
-        else -> context.getString(R.string.viewers_and_uptime_with_category_compact, viewers, category, uptime)
+    ): String {
+        val viewerCount = context.resources.getQuantityString(R.plurals.stream_viewer_count, viewers, viewers)
+        return listOfNotNull(viewerCount, category, uptime).joinToString(separator = " · ")
     }
 
     fun removeChannel(channel: UserName): List<UserName> {
@@ -161,6 +161,16 @@ class DankChatPreferenceStore(
                 null -> remove(channelWithRename.channel)
                 else -> put(channelWithRename.channel, channelWithRename.rename)
             }
+        }
+    }
+
+    // Written synchronously since a restart follows right after
+    fun replaceChannels(channelsWithRenames: List<ChannelWithRename>) {
+        val renames = channelsWithRenames.mapNotNull { (channel, rename) -> rename?.let { channel to it } }.toMap()
+        val channelsString = channelsWithRenames.takeIf { it.isNotEmpty() }?.joinToString(separator = ",") { it.channel.value }
+        dankChatPreferences.edit(commit = true) {
+            putString(CHANNELS_AS_STRING_KEY, channelsString)
+            putString(RENAME_KEY, renames.toJson())
         }
     }
 

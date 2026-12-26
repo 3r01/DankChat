@@ -33,8 +33,8 @@ android {
         applicationId = "com.flxrs.dankchat"
         minSdk = 30
         targetSdk = 36
-        versionCode = System.getenv("DANKCHAT_3R01_VERSION_CODE")?.toIntOrNull() ?: 40051
-        versionName = System.getenv("DANKCHAT_3R01_VERSION_NAME") ?: "4.0.51"
+        versionCode = System.getenv("DANKCHAT_3R01_VERSION_CODE")?.toIntOrNull() ?: 40054
+        versionName = System.getenv("DANKCHAT_3R01_VERSION_NAME") ?: "4.0.54"
     }
 
     androidResources { generateLocaleConfig = true }
@@ -177,7 +177,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.json.okio)
-    implementation(libs.kotlinx.datetime)
     implementation(libs.kotlinx.immutable.collections)
 
     // AndroidX
@@ -218,7 +217,6 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 
     // Theme & splash
-    implementation(libs.appcompat)
     implementation(libs.splashscreen)
     implementation(libs.android.flexbox)
 

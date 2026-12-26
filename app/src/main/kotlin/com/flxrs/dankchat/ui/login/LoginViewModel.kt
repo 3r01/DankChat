@@ -1,5 +1,6 @@
 package com.flxrs.dankchat.ui.login
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flxrs.dankchat.data.api.auth.AuthApiClient
@@ -20,21 +21,28 @@ class LoginViewModel(
     private val authDataStore: AuthDataStore,
     private val whisperHistorySettingsDataStore: WhisperHistorySettingsDataStore,
 ) : ViewModel() {
-    data class TokenParseEvent(
-        val successful: Boolean,
-    )
+    @Immutable
+    sealed interface LoginEvent {
+        data object Success : LoginEvent
 
-    private val eventChannel = Channel<TokenParseEvent>(Channel.BUFFERED)
+        data object TokenMissing : LoginEvent
+
+        data object ValidationFailed : LoginEvent
+    }
+
+    private val eventChannel = Channel<LoginEvent>(Channel.BUFFERED)
     val events = eventChannel.receiveAsFlow()
 
     val loginUrl = AuthApiClient.LOGIN_URL
+
+    fun isRedirectUrl(url: String): Boolean = url.startsWith(AuthApiClient.REDIRECT_URL)
 
     fun parseToken(
         fragment: String,
         webOAuthToken: String? = null,
     ) = viewModelScope.launch {
         if (!fragment.startsWith("access_token")) {
-            eventChannel.send(TokenParseEvent(successful = false))
+            eventChannel.send(LoginEvent.TokenMissing)
             return@launch
         }
 
@@ -48,7 +56,7 @@ class LoginViewModel(
                 onSuccess = { saveLoginDetails(token, webOAuthToken, it) },
                 onFailure = {
                     logger.error { "Failed to validate token: ${it.message}" }
-                    TokenParseEvent(successful = false)
+                    LoginEvent.ValidationFailed
                 },
             )
         eventChannel.send(result)
@@ -58,7 +66,7 @@ class LoginViewModel(
         oAuth: String,
         webOAuthToken: String?,
         validateDto: ValidateDto,
-    ): TokenParseEvent {
+    ): LoginEvent {
         authDataStore.login(
             oAuthKey = oAuth,
             userName = validateDto.login.value.lowercase(),
@@ -68,6 +76,6 @@ class LoginViewModel(
         if (!webOAuthToken.isNullOrBlank()) {
             whisperHistorySettingsDataStore.saveToken(validateDto.userId.value, webOAuthToken)
         }
-        return TokenParseEvent(successful = true)
+        return LoginEvent.Success
     }
 }

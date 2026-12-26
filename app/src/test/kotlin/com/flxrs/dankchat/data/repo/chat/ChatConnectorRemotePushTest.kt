@@ -6,6 +6,7 @@ import com.flxrs.dankchat.data.twitch.chat.ChatConnection
 import com.flxrs.dankchat.data.twitch.chat.ConnectionState
 import com.flxrs.dankchat.data.twitch.pubsub.PubSubManager
 import com.flxrs.dankchat.di.DispatchersProvider
+import com.flxrs.dankchat.preferences.developer.DeveloperSettings
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
@@ -34,6 +35,10 @@ internal class ChatConnectorRemotePushTest {
         ChatConnector(
             readConnection = readConnection,
             writeConnection = writeConnection,
+            developerSettingsDataStore = mockk {
+                every { currentSettings } returns MutableStateFlow(DeveloperSettings())
+                every { current() } returns DeveloperSettings()
+            },
             pubSubManager = mockk<PubSubManager>(relaxed = true),
             eventSubManager = mockk<EventSubManager>(relaxed = true),
             dispatchersProvider = dispatchersProvider,

@@ -132,6 +132,7 @@
     <string name="system_message_connected">Падлучана</string>
     <string name="system_message_reconnected">Перападлучана</string>
     <string name="system_message_channel_non_existent">Гэты канал не існуе</string>
+    <string name="system_message_channel_join_failed">Не ўдалося далучыцца да гэтага канала</string>
     <string name="system_message_disconnected">Адключана</string>
     <string name="system_message_history_unavailable_detailed">Сэрвіс гісторыі паведамленняў недаступны (Памылка %1$s)</string>
     <string name="system_message_history_unavailable">Сэрвіс гісторыі паведамленняў недаступны</string>
@@ -267,6 +268,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Паведамленне выдалена &gt;</string>
     <string name="multi_entry_header_regex">Regex</string>
+    <string name="multi_entry_invalid_regex">Некарэктны regex</string>
     <string name="multi_entry_add_entry">Дадаць запіс</string>
     <string name="login_expired">Сеанс увахода сышоў! Паспрабуйце ўвайсці ізноў.</string>
     <string name="message_history_disclaimer_title">Нататка пра гісторыю паведамленняў</string>
@@ -432,6 +434,7 @@
     <string name="tts_ignore_list_add_user">Дадаць карыстальніка</string>
     <string name="tts_ignore_list_remove_user">Выдаліць карыстальніка</string>
     <string name="tts_ignore_list_user_hint">Карыстальнік</string>
+    <string name="tts_start_failed">Не ўдалося запусціць сінтэзатар гаворкі</string>
     <string name="recent_upload_deletion_link">Спасылка для выдалення:\n%1$s</string>
     <string name="recent_uploads_clear">Адчысціць загрузкі</string>
     <string name="host">Хост</string>
@@ -625,6 +628,34 @@
     <string name="preference_uploader_header">Загрузчык медыя</string>
     <string name="preference_uploader_configure_title">Наладзіць загрузчык</string>
     <string name="preference_uploader_recent_uploads_title">Нядаўнія загрузкі</string>
+    <string name="preference_export_header">Экспарт</string>
+    <string name="backup_channels_title">Каналы</string>
+    <string name="backup_export">Экспартаваць</string>
+    <string name="backup_import">Імпартаваць</string>
+    <string name="backup_copy">Скапіяваць у буфер абмену</string>
+    <string name="backup_paste">Уставіць з буфера абмену</string>
+    <string name="backup_channels_description">Экспартуе ўсе каналы разам з уласнымі назвамі. Пры імпарце дадаюцца толькі адсутныя каналы</string>
+    <string name="backup_settings_description">Экспартуе ўсе налады, акрамя даных уваходу</string>
+    <string name="backup_settings_uploader_note">Уключае тваю ўласную канфігурацыю загрузчыка</string>
+    <string name="import_data_confirmation">Замяніць твае налады, каналы, выдзяленні і ігнараванні імпартаванымі? Пасля гэтага праграма перазапусціцца.</string>
+    <string name="export_data_done">Налады экспартаваны</string>
+    <string name="export_data_failed">Не ўдалося захаваць файл</string>
+    <string name="import_data_failed">Не ўдалося прачытаць гэты файл</string>
+    <string name="import_data_newer_version">Гэтая рэзервовая копія створана навейшай версіяй DankChat</string>
+    <string name="clipboard_no_export">У буферы абмену няма экспарту</string>
+    <plurals name="channels_exported">
+        <item quantity="one">Экспартаваны %1$d канал</item>
+        <item quantity="few">Экспартавана %1$d каналы</item>
+        <item quantity="many">Экспартавана %1$d каналаў</item>
+        <item quantity="other">Экспартавана %1$d канала</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">Дададзены %1$d канал</item>
+        <item quantity="few">Дададзена %1$d каналы</item>
+        <item quantity="many">Дададзена %1$d каналаў</item>
+        <item quantity="other">Дададзена %1$d канала</item>
+    </plurals>
+    <string name="channels_import_none_new">Усе гэтыя каналы ўжо дададзены</string>
     <string name="preference_tts_user_ignore_list_title">Спіс ігнараваных карыстальнікаў</string>
     <string name="preference_tts_user_ignore_list_summary">Спіс карыстальнікаў/акаўнтаў, якія будуць ігнаравацца</string>
     <string name="preference_tools_header">Прылады</string>
@@ -659,8 +690,6 @@
     <string name="preference_stream_extensions_summary">Паказвае пашырэнні паверх прайгравальніка трансляцыі</string>
     <string name="preference_keep_stream_while_typing_title">Пакідаць трансляцыю бачнай падчас набору</string>
     <string name="preference_keep_stream_while_typing_summary">Паказвае трансляцыю ў партрэтнай арыентацыі, нават калі клавіятура або меню смайлаў пакідаюць мала месца для чата</string>
-    <string name="preference_retain_webview_title">Перапыніць перазагрузкі стрыма</string>
-    <string name="preference_retain_webview_summary">Уключае эксперыментальнае запабяганне перазагрузкі стрыма пасля змены арыентацыі ці перазапуску DankChat.</string>
     <string name="preference_show_changelogs">Паказаць змены пасля абнаўлення</string>
     <string name="preference_whats_new_header">Што змянілася</string>
     <string name="preference_custom_login_title">Індывідуальны лагін</string>
@@ -864,6 +893,14 @@
         <item quantity="many">У эфіры з %1$d гледачамі ў %2$s на працягу %3$s</item>
         <item quantity="other">У эфіры з %1$d гледачамі ў %2$s на працягу %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d глядач</item>
+        <item quantity="few">%1$d гледачы</item>
+        <item quantity="many">%1$d гледачоў</item>
+        <item quantity="other">%1$d гледача</item>
+    </plurals>
+    <string name="stream_info_viewers">Гледачы</string>
+    <string name="stream_info_uptime">Час у эфіры</string>
     <string name="preference_streaminfo_category_title">Паказваць катэгорыю трансляцыі</string>
     <string name="preference_streaminfo_category_summary">Таксама паказваць катэгорыю трансляцыі</string>
     <string name="toggle_input">Пераключыць радок уводу</string>

@@ -2,6 +2,7 @@ package com.flxrs.dankchat.data.repo.emote
 
 import android.graphics.Color
 import androidx.annotation.VisibleForTesting
+import androidx.collection.LruCache
 import androidx.core.graphics.toColorInt
 import com.flxrs.dankchat.data.DisplayName
 import com.flxrs.dankchat.data.UserId
@@ -9,6 +10,7 @@ import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.api.bttv.dto.BTTVChannelDto
 import com.flxrs.dankchat.data.api.bttv.dto.BTTVEmoteDto
 import com.flxrs.dankchat.data.api.bttv.dto.BTTVGlobalEmoteDto
+import com.flxrs.dankchat.data.api.cache.UserEmoteCache
 import com.flxrs.dankchat.data.api.dankchat.dto.DankChatBadgesDto
 import com.flxrs.dankchat.data.api.ffz.dto.FFZChannelDto
 import com.flxrs.dankchat.data.api.ffz.dto.FFZEmoteDto
@@ -51,6 +53,7 @@ import com.flxrs.dankchat.preferences.chat.ChatSettingsDataStore
 import com.flxrs.dankchat.utils.extensions.analyzeCodePoints
 import com.flxrs.dankchat.utils.extensions.appendSpacesBetweenEmojiGroup
 import com.flxrs.dankchat.utils.extensions.codePointAsString
+import com.flxrs.dankchat.utils.extensions.runCatchingCancellable
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +76,7 @@ class EmoteRepository(
     private val helixApiClient: HelixApiClient,
     private val chatSettingsDataStore: ChatSettingsDataStore,
     private val channelRepository: ChannelRepository,
+    private val userEmoteCache: UserEmoteCache,
     private val dispatchersProvider: DispatchersProvider,
 ) {
     private val ffzModBadges = ConcurrentHashMap<UserName, String>()
@@ -103,10 +107,13 @@ class EmoteRepository(
 
     /**
      * Per-channel cache of the merged 3rd-party emote lookup map (without Twitch emotes).
-     * Invalidated via referential identity checks on the global/channel state snapshots.
+     * Invalidated via referential identity checks on the 3rd-party emote lists of the global and channel state.
      */
     private val cachedEmoteMaps = ConcurrentHashMap<UserName, CachedEmoteMap>()
     private val cachedMergedEmotes = ConcurrentHashMap<UserName, CachedMergedEmotes>()
+
+    // The same emotes repeat across messages, which keep their URLs
+    private val twitchEmoteUrls = LruCache<String, TwitchEmoteUrls>(TWITCH_EMOTE_URL_CACHE_SIZE)
 
     fun getEmotes(channel: UserName): Flow<Emotes> {
         val channelFlow = channelEmoteStates.getOrPut(channel) { MutableStateFlow(ChannelEmoteState()) }
@@ -138,6 +145,8 @@ class EmoteRepository(
         channels.forEach { channelEmoteStates.putIfAbsent(it, MutableStateFlow(ChannelEmoteState())) }
     }
 
+    fun hasChannel(channel: UserName): Boolean = channelEmoteStates.containsKey(channel)
+
     fun removeChannel(channel: UserName) {
         channelEmoteStates.remove(channel)
         bttvChannelDisplayNames.remove(channel)
@@ -145,11 +154,12 @@ class EmoteRepository(
         cachedMergedEmotes.remove(channel)
     }
 
-    fun clearTwitchEmotes() {
+    suspend fun clearTwitchEmotes() {
         globalEmoteState.update { it.copy(twitchEmotes = emptyList()) }
         channelEmoteStates.values.forEach { state ->
             state.update { it.copy(twitchEmotes = emptyList()) }
         }
+        userEmoteCache.clear()
     }
 
     fun parse3rdPartyEmotes(
@@ -179,14 +189,14 @@ class EmoteRepository(
         }
     }
 
-    fun findEmoteIdsInMessage(
+    fun findEmotesInMessage(
         message: String,
         channel: UserName,
-    ): Set<String> {
+    ): Set<GenericEmote> {
         val emoteMap = getOrBuildEmoteMap(channel, withTwitch = true)
         return buildSet {
             message.forEachWord { word, _ ->
-                emoteMap[word]?.let { add(it.id) }
+                emoteMap[word]?.let { add(it) }
             }
         }
     }
@@ -201,7 +211,7 @@ class EmoteRepository(
         // Use cached map for the hot path (without Twitch emotes)
         if (!withTwitch) {
             val cached = cachedEmoteMaps[channel]
-            if (cached != null && cached.globalState === globalState && cached.channelState === channelState) {
+            if (cached != null && cached.globalState.hasSameThirdPartyEmotes(globalState) && cached.channelState.hasSameThirdPartyEmotes(channelState)) {
                 return cached.map
             }
         }
@@ -423,6 +433,18 @@ class EmoteRepository(
         val map: Map<String, GenericEmote>,
     )
 
+    // The cached map holds third-party emotes only, a state that differs in its other emotes still matches
+    private fun GlobalEmoteState.hasSameThirdPartyEmotes(other: GlobalEmoteState): Boolean = sevenTvEmotes === other.sevenTvEmotes && bttvEmotes === other.bttvEmotes && ffzEmotes === other.ffzEmotes
+
+    private fun ChannelEmoteState.hasSameThirdPartyEmotes(other: ChannelEmoteState): Boolean = sevenTvEmotes === other.sevenTvEmotes && bttvEmotes === other.bttvEmotes && ffzEmotes === other.ffzEmotes
+
+    private class TwitchEmoteUrls(
+        id: String,
+    ) {
+        val url = twitchEmoteUrl(id, TWITCH_EMOTE_SIZE)
+        val lowResUrl = twitchEmoteUrl(id, TWITCH_LOW_RES_EMOTE_SIZE)
+    }
+
     private data class CachedMergedEmotes(
         val globalState: GlobalEmoteState,
         val channelState: ChannelEmoteState,
@@ -525,7 +547,7 @@ class EmoteRepository(
     suspend fun loadUserEmotes(
         userId: UserId,
         onFirstPageLoaded: (() -> Unit)? = null,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = runCatchingCancellable {
         loadUserEmotesViaHelix(userId, onFirstPageLoaded)
     }
 
@@ -533,79 +555,65 @@ class EmoteRepository(
         userId: UserId,
         onFirstPageLoaded: (() -> Unit)? = null,
     ) = withContext(dispatchersProvider.default) {
+        val cached = userEmoteCache.read(userId)
+        if (cached != null) {
+            val cachedEmotes = cached.emotes.map { it.toGenericEmote(cached.ownerNames) }
+            globalEmoteState.update { it.copy(twitchEmotes = cachedEmotes) }
+            onFirstPageLoaded?.invoke()
+        }
+
         val seenIds = mutableSetOf<String>()
+        val allDtos = mutableListOf<UserEmoteDto>()
         val allEmotes = mutableListOf<GenericEmote>()
+        val ownerNames = mutableMapOf<UserId, UserName>()
         var totalCount = 0
+        var pageCount = 0
         var isFirstPage = true
 
         helixApiClient.getUserEmotesFlow(userId).collect { page ->
             totalCount += page.size
+            pageCount++
 
-            val newGlobalEmotes = mutableListOf<GenericEmote>()
-            val newChannelDtos = mutableListOf<UserEmoteDto>()
+            val newDtos = page.filter { seenIds.add(it.id) }
+            val (channelDtos, globalDtos) = newDtos.partition { it.emoteType in CHANNEL_EMOTE_TYPES }
 
-            for (emote in page) {
-                if (!seenIds.add(emote.id)) continue
-
-                if (emote.emoteType in CHANNEL_EMOTE_TYPES) {
-                    newChannelDtos.add(emote)
-                } else {
-                    newGlobalEmotes.add(emote.toGenericEmote(EmoteType.GlobalTwitchEmote))
-                }
-            }
-
-            // Resolve channel emotes from this page — getChannelsByIds caches results,
-            // so repeated owner IDs across pages are cheap lookups
-            if (newChannelDtos.isNotEmpty()) {
+            // getChannelsByIds caches results, so repeated owner IDs across pages are cheap lookups
+            if (channelDtos.isNotEmpty()) {
                 val ownerIds =
-                    newChannelDtos
+                    channelDtos
                         .filter { it.ownerId.isNotBlank() }
                         .map { it.ownerId.toUserId() }
                         .distinct()
 
-                val channelsByIdMap =
-                    channelRepository
-                        .getChannelsByIds(ownerIds)
-                        .associateBy { it.id }
-
-                for (emote in newChannelDtos) {
-                    val type =
-                        when (emote.emoteType) {
-                            "subscriptions" -> {
-                                val channel = channelsByIdMap[emote.ownerId.toUserId()]
-                                channel?.name?.let { EmoteType.ChannelTwitchEmote(it) } ?: EmoteType.GlobalTwitchEmote
-                            }
-
-                            "bitstier" -> {
-                                val channel = channelsByIdMap[emote.ownerId.toUserId()]
-                                channel?.name?.let { EmoteType.ChannelTwitchBitEmote(it) } ?: EmoteType.GlobalTwitchEmote
-                            }
-
-                            "follower" -> {
-                                val channel = channelsByIdMap[emote.ownerId.toUserId()]
-                                channel?.name?.let { EmoteType.ChannelTwitchFollowerEmote(it) } ?: EmoteType.GlobalTwitchEmote
-                            }
-
-                            else -> {
-                                EmoteType.GlobalTwitchEmote
-                            }
-                        }
-                    newGlobalEmotes.add(emote.toGenericEmote(type))
-                }
+                channelRepository
+                    .getChannelsByIds(ownerIds)
+                    .forEach { ownerNames[it.id] = it.name }
             }
 
-            if (newGlobalEmotes.isNotEmpty()) {
-                allEmotes.addAll(newGlobalEmotes)
-                globalEmoteState.update { it.copy(twitchEmotes = allEmotes.toList()) }
+            val orderedDtos = globalDtos + channelDtos
+            if (orderedDtos.isNotEmpty()) {
+                allDtos += orderedDtos
+                allEmotes += orderedDtos.map { it.toGenericEmote(ownerNames) }
+                // The cached list is complete, a partial one must not replace it
+                if (cached == null) {
+                    globalEmoteState.update { it.copy(twitchEmotes = allEmotes.toList()) }
+                }
             }
 
             if (isFirstPage) {
                 isFirstPage = false
-                onFirstPageLoaded?.invoke()
+                if (cached == null) {
+                    onFirstPageLoaded?.invoke()
+                }
             }
         }
 
-        logger.debug { "Helix getUserEmotes: $totalCount total, ${seenIds.size} unique, ${allEmotes.size} resolved" }
+        if (cached != null) {
+            globalEmoteState.update { it.copy(twitchEmotes = allEmotes.toList()) }
+        }
+        userEmoteCache.write(userId, allDtos, ownerNames)
+
+        logger.debug { "Helix getUserEmotes: $pageCount requests, $totalCount total, ${seenIds.size} unique, ${allEmotes.size} resolved" }
     }
 
     suspend fun setChannelFollowerEmotes(
@@ -743,23 +751,17 @@ class EmoteRepository(
         userDto: SevenTVUserDto,
     ) = withContext(dispatchersProvider.default) {
         val emoteSet = userDto.emoteSet
-        if (emoteSet == null) {
-            // The channel has a 7TV account but no active emote set
-            channelEmoteStates[channel]?.update { it.copy(sevenTvEmotes = emptyList()) }
-            return@withContext
-        }
-        val emoteSetId = emoteSet.id
-        val emoteList = emoteSet.emotes.orEmpty()
-
         sevenTvChannelDetails[channel] =
             SevenTVUserDetails(
                 id = userDto.user.id,
-                activeEmoteSetId = emoteSetId,
+                activeEmoteSetId = emoteSet?.id,
                 connectionIndex = userDto.user.connections.indexOfFirst { it.platform == SevenTVUserConnection.twitch },
                 twitchUserId = userDto.user.connections.firstNotNullOfOrNull(SevenTVUserConnection::twitchUserId),
             )
         val sevenTvEmotes =
-            emoteList
+            emoteSet
+                ?.emotes
+                .orEmpty()
                 .filterUnlistedIfEnabled()
                 .mapNotNull { emote ->
                     parseSevenTVEmote(emote, EmoteType.ChannelSevenTVEmote(emote.data?.owner?.displayName, emote.data?.baseName?.takeIf { emote.name != it }))
@@ -1108,14 +1110,24 @@ class EmoteRepository(
 
     private fun ChannelEmoteDto.toGenericEmote(type: EmoteType): GenericEmote = GenericEmote(
         code = name,
-        url = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_EMOTE_SIZE),
-        lowResUrl = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_LOW_RES_EMOTE_SIZE),
+        url = twitchEmoteUrl(id, TWITCH_EMOTE_SIZE),
+        lowResUrl = twitchEmoteUrl(id, TWITCH_LOW_RES_EMOTE_SIZE),
         id = id,
         scale = 1,
         emoteType = type,
     )
 
-    private fun UserEmoteDto.toGenericEmote(type: EmoteType): GenericEmote {
+    // Channel emotes whose owner is unknown are listed with the global ones
+    private fun UserEmoteDto.toGenericEmote(ownerNames: Map<UserId, UserName>): GenericEmote {
+        val owner = ownerNames[ownerId.toUserId()]
+        val type =
+            when {
+                owner == null -> EmoteType.GlobalTwitchEmote
+                emoteType == "subscriptions" -> EmoteType.ChannelTwitchEmote(owner)
+                emoteType == "bitstier" -> EmoteType.ChannelTwitchBitEmote(owner)
+                emoteType == "follower" -> EmoteType.ChannelTwitchFollowerEmote(owner)
+                else -> EmoteType.GlobalTwitchEmote
+            }
         val code =
             when (type) {
                 is EmoteType.GlobalTwitchEmote -> EMOTE_REPLACEMENTS[name] ?: name
@@ -1123,8 +1135,8 @@ class EmoteRepository(
             }
         return GenericEmote(
             code = code,
-            url = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_EMOTE_SIZE),
-            lowResUrl = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_LOW_RES_EMOTE_SIZE),
+            url = twitchEmoteUrl(id, TWITCH_EMOTE_SIZE),
+            lowResUrl = twitchEmoteUrl(id, TWITCH_LOW_RES_EMOTE_SIZE),
             id = id,
             scale = 1,
             emoteType = type,
@@ -1296,6 +1308,7 @@ class EmoteRepository(
         removedSpaces: List<Int>,
         replyMentionOffset: Int,
     ): List<ChatMessageEmote> = emotesWithPositions.flatMap { (id, positions) ->
+        val urls = twitchEmoteUrls[id] ?: TwitchEmoteUrls(id).also { twitchEmoteUrls.put(id, it) }
         positions.mapNotNull { range ->
             // Twitch positions include the reply mention prefix, but our message/positions are stripped.
             // Subtract replyMentionOffset first so lookups align with the stripped message.
@@ -1312,13 +1325,13 @@ class EmoteRepository(
             val code = message.substring(fixedPos.first, fixedPos.last)
             ChatMessageEmote(
                 position = fixedPos,
-                url = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_EMOTE_SIZE),
+                url = urls.url,
                 id = id,
                 code = code,
                 scale = 1,
                 type = ChatMessageEmoteType.TwitchEmote,
                 isTwitch = true,
-                lowResUrl = TWITCH_EMOTE_TEMPLATE.format(Locale.ROOT, id, TWITCH_LOW_RES_EMOTE_SIZE),
+                lowResUrl = urls.lowResUrl,
             )
         }
     }
@@ -1392,22 +1405,22 @@ class EmoteRepository(
         }
 
         val base = "${data.host.url}/".withLeadingHttps
-        val urls =
+        val files =
             data.host.files
                 .filter { it.format == "WEBP" }
-                .associate {
-                    val size = it.name.substringBeforeLast('.')
-                    size to it.emoteUrlWithFallback(base)
-                }
+                .associateBy { it.name.substringBeforeLast('.') }
+        val file = files["4x"] ?: return null
+        val lowResFile = files["2x"] ?: files["1x"] ?: return null
 
         return GenericEmote(
             code = emote.name,
-            url = urls["4x"] ?: return null,
-            lowResUrl = urls["2x"] ?: urls["1x"] ?: return null,
+            url = file.emoteUrlWithFallback(base),
+            lowResUrl = lowResFile.emoteUrlWithFallback(base),
             id = emote.id,
             scale = 1,
             emoteType = type,
             isOverlayEmote = emote.isZeroWidth,
+            stillUrl = file.staticName?.takeIf { data.animated }?.let { "$base$it" },
         )
     }
 
@@ -1450,9 +1463,15 @@ class EmoteRepository(
 
         private val CHANNEL_EMOTE_TYPES = setOf("subscriptions", "bitstier", "follower")
 
-        private const val TWITCH_EMOTE_TEMPLATE = "https://static-cdn.jtvnw.net/emoticons/v2/%s/default/dark/%s"
+        private const val TWITCH_EMOTE_BASE_URL = "https://static-cdn.jtvnw.net/emoticons/v2/"
         private const val TWITCH_EMOTE_SIZE = "3.0"
         private const val TWITCH_LOW_RES_EMOTE_SIZE = "2.0"
+        private const val TWITCH_EMOTE_URL_CACHE_SIZE = 512
+
+        private fun twitchEmoteUrl(
+            id: String,
+            size: String,
+        ): String = "$TWITCH_EMOTE_BASE_URL$id/default/dark/$size"
 
         private const val BTTV_EMOTE_TEMPLATE = "https://cdn.betterttv.net/emote/%s/%s"
         private const val BTTV_EMOTE_SIZE = "3x"
@@ -1462,25 +1481,25 @@ class EmoteRepository(
 
         private val EMOTE_REPLACEMENTS =
             mapOf(
-                "[oO](_|\\.)[oO]" to "O_o",
-                "\\&lt\\;3" to "<3",
-                "\\:-?(p|P)" to ":P",
-                "\\:-?[z|Z|\\|]" to ":Z",
-                "\\:-?\\)" to ":)",
-                "\\;-?(p|P)" to ";P",
-                "R-?\\)" to "R)",
-                "\\&gt\\;\\(" to ">(",
-                "\\:-?(o|O)" to ":O",
-                "\\:-?[\\\\/]" to ":/",
-                "\\:-?\\(" to ":(",
-                "\\:-?D" to ":D",
-                "\\;-?\\)" to ";)",
-                "B-?\\)" to "B)",
-                "#-?[\\/]" to "#/",
+                """[oO](_|\.)[oO]""" to "O_o",
+                """\&lt\;3""" to "<3",
+                """\:-?(p|P)""" to ":P",
+                """\:-?[z|Z|\|]""" to ":Z",
+                """\:-?\)""" to ":)",
+                """\;-?(p|P)""" to ";P",
+                """R-?\)""" to "R)",
+                """\&gt\;\(""" to ">(",
+                """\:-?(o|O)""" to ":O",
+                """\:-?[\\/]""" to ":/",
+                """\:-?\(""" to ":(",
+                """\:-?D""" to ":D",
+                """\;-?\)""" to ";)",
+                """B-?\)""" to "B)",
+                """#-?[\/]""" to "#/",
                 ":-?(?:7|L)" to ":7",
-                "\\&lt\\;\\]" to "<]",
-                "\\:-?(S|s)" to ":s",
-                "\\:\\&gt\\;" to ":>",
+                """\&lt\;\]""" to "<]",
+                """\:-?(S|s)""" to ":s",
+                """\:\&gt\;""" to ":>",
             )
         private val OVERLAY_EMOTES =
             listOf(

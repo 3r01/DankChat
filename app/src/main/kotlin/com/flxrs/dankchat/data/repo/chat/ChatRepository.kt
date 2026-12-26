@@ -8,11 +8,16 @@ import com.flxrs.dankchat.data.repo.channel.ChannelRepository
 import com.flxrs.dankchat.data.repo.emote.EmoteRepository
 import com.flxrs.dankchat.data.toDisplayName
 import com.flxrs.dankchat.data.toUserName
+import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmote
+import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmoteType
+import com.flxrs.dankchat.data.twitch.message.EmoteWithPositions
+import com.flxrs.dankchat.data.twitch.message.Message
 import com.flxrs.dankchat.data.twitch.message.SystemMessageType
 import com.flxrs.dankchat.data.twitch.message.WhisperMessage
 import com.flxrs.dankchat.preferences.chat.ChatSettingsDataStore
 import com.flxrs.dankchat.utils.TextResource
 import com.flxrs.dankchat.utils.extensions.parseColorOrNull
+import com.flxrs.dankchat.utils.extensions.toCodePointRange
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.first
 import org.koin.core.annotation.Single
@@ -82,9 +87,10 @@ class ChatRepository(
         input: String,
         replyId: String? = null,
         forceIrc: Boolean = false,
+        isRepeated: Boolean = false,
     ) {
         val channel = chatChannelProvider.activeChannel.value ?: return
-        chatMessageSender.send(channel, input, replyId, forceIrc)
+        chatMessageSender.send(channel, input, replyId, forceIrc, isRepeated)
     }
 
     fun fakeWhisperIfNecessary(input: String) {
@@ -95,20 +101,23 @@ class ChatRepository(
             val userState = userStateRepository.userState.value
             val name = authDataStore.userName ?: return
             val displayName = userState.displayName ?: return
+            val recipientName = split[1].toUserName()
             val fakeMessage =
                 WhisperMessage(
                     userId = userState.userId,
                     name = name,
                     displayName = displayName,
                     color = userState.color?.parseColorOrNull(),
-                    recipientId = null,
-                    recipientColor = usersRepository.getCachedUserColor(split[1].toUserName()),
-                    recipientName = split[1].toUserName(),
+                    recipientId = usersRepository.getCachedUserId(recipientName),
+                    recipientColor = usersRepository.getCachedUserColor(recipientName),
+                    recipientName = recipientName,
                     recipientDisplayName = split[1].toDisplayName(),
                     message = message,
                     rawEmotes = "",
                     rawBadges = "",
                     emotes = emotes,
+                    // Reparsing finds Twitch emotes only by their position, sent whispers have no emote tag
+                    emoteData = Message.EmoteData(message, WhisperMessage.WHISPER_CHANNEL, emotes.twitchEmotePositions(message)),
                 )
             val fakeItem = ChatItem(fakeMessage, isMentionTab = true)
             chatNotificationRepository.addWhisper(fakeItem)
@@ -149,13 +158,17 @@ class ChatRepository(
         makeAndPostCustomSystemMessage(TextResource.Plain(msg), channel)
     }
 
+    private fun List<ChatMessageEmote>.twitchEmotePositions(message: String): List<EmoteWithPositions> = this
+        .filter { it.type == ChatMessageEmoteType.TwitchEmote }
+        .map { EmoteWithPositions(id = it.id, positions = listOf(message.toCodePointRange(it.position.first..<it.position.last))) }
+
     private fun partChannel(channel: UserName) {
         chatMessageRepository.removeMessageFlows(channel)
         chatConnector.removeConnectionState(channel)
         chatConnector.partChannel(channel)
         chatNotificationRepository.removeMentionFlows(channel)
         chatNotificationRepository.removeChannelNotifications(channel)
-        chatEventProcessor.removeLastMessages(channel)
+        chatEventProcessor.removeChannel(channel)
         usersRepository.removeChannel(channel)
         userStateRepository.removeChannel(channel)
         pinnedMessageRepository.removeChannel(channel)

@@ -2,6 +2,11 @@ package com.flxrs.dankchat.data.twitch.command
 
 import com.flxrs.dankchat.R
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
+import com.flxrs.dankchat.data.api.helix.HelixApiException
+import com.flxrs.dankchat.data.api.helix.HelixError
+import com.flxrs.dankchat.data.api.helix.dto.BanRequestDataDto
+import com.flxrs.dankchat.data.api.helix.dto.BanRequestDto
+import com.flxrs.dankchat.data.api.helix.dto.ChatSettingsRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.ModifyChannelRequestDto
 import com.flxrs.dankchat.data.api.helix.dto.StreamCategoryDto
 import com.flxrs.dankchat.data.api.helix.dto.UserDto
@@ -15,6 +20,7 @@ import com.flxrs.dankchat.data.toUserId
 import com.flxrs.dankchat.data.toUserName
 import com.flxrs.dankchat.data.twitch.message.RoomState
 import com.flxrs.dankchat.utils.TextResource
+import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -22,6 +28,7 @@ import io.mockk.mockk
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import kotlin.test.assertEquals
 
 internal class TwitchCommandRepositoryTest {
@@ -138,6 +145,77 @@ internal class TwitchCommandRepositoryTest {
         )
 
         assertEquals(CommandResult.AcceptedTwitchCommand(TwitchCommand.Warn), result)
+    }
+
+    @Test
+    fun `ban accepts a target typed as a mention`() = runTest {
+        val target = mockk<UserDto> {
+            every { id } returns "target-id".toUserId()
+            every { displayName } returns "Forsen".toDisplayName()
+        }
+        coEvery { helixApiClient.getUserByName("forsen".toUserName()) } returns Result.success(target)
+        coEvery {
+            helixApiClient.postBan(
+                "channel-id".toUserId(),
+                "current-user".toUserId(),
+                BanRequestDto(BanRequestDataDto("target-id".toUserId(), duration = null, reason = null)),
+            )
+        } returns Result.success(Unit)
+
+        val result = repository.handleTwitchCommand(
+            TwitchCommand.Ban,
+            context(trigger = "/ban", args = listOf("@forsen,")),
+        )
+
+        assertEquals(CommandResult.AcceptedTwitchCommand(TwitchCommand.Ban), result)
+    }
+
+    @Test
+    fun `failed user lookup is not reported as a missing user`() = runTest {
+        val rateLimited = HelixApiException(HelixError.RateLimited, HttpStatusCode.TooManyRequests, url = null)
+        coEvery { helixApiClient.getUserByName("forsen".toUserName()) } returns Result.failure(IOException()) andThen Result.failure(rateLimited)
+
+        val responses =
+            List(size = 2) {
+                repository.handleTwitchCommand(TwitchCommand.Ban, context(trigger = "/ban", args = listOf("forsen")))
+            }
+
+        val expected =
+            listOf(R.string.cmd_error_unknown, R.string.cmd_error_rate_limited).map {
+                CommandResult.AcceptedTwitchCommand(TwitchCommand.Ban, TextResource.Res(R.string.cmd_fail_ban, persistentListOf(TextResource.Res(it))))
+            }
+        assertEquals(expected, responses)
+    }
+
+    @Test
+    fun `missing or impossible user is reported as such`() = runTest {
+        val missing = HelixApiException(HelixError.EmptyResponse, HttpStatusCode.OK, url = null)
+        val impossible = HelixApiException(HelixError.Forwarded, HttpStatusCode.BadRequest, url = null)
+        coEvery { helixApiClient.getUserByName("forsen".toUserName()) } returnsMany listOf(missing, impossible, missing).map { Result.failure(it) }
+
+        repeat(times = 2) {
+            assertEquals(
+                CommandResult.AcceptedTwitchCommand(TwitchCommand.Ban, TextResource.Res(R.string.cmd_error_no_user_matching)),
+                repository.handleTwitchCommand(TwitchCommand.Ban, context(trigger = "/ban", args = listOf("forsen"))),
+            )
+        }
+        assertEquals(
+            CommandResult.AcceptedTwitchCommand(TwitchCommand.Raid, TextResource.Res(R.string.cmd_raid_invalid_username, persistentListOf("forsen"))),
+            repository.handleTwitchCommand(TwitchCommand.Raid, context(trigger = "/raid", args = listOf("forsen"))),
+        )
+    }
+
+    @Test
+    fun `followers takes a number without unit as minutes`() = runTest {
+        val request = ChatSettingsRequestDto(followerMode = true, followerModeDuration = 10)
+        coEvery { helixApiClient.patchChatSettings("channel-id".toUserId(), "current-user".toUserId(), request) } returns Result.success(mockk())
+
+        val result = repository.handleTwitchCommand(
+            TwitchCommand.Followers,
+            context(trigger = "/followers", args = listOf("10")),
+        )
+
+        assertEquals(CommandResult.AcceptedTwitchCommand(TwitchCommand.Followers), result)
     }
 
     private fun context(

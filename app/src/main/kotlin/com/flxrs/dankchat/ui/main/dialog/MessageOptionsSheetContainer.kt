@@ -37,41 +37,41 @@ fun MessageOptionsSheetContainer(
     val currentState = uiState ?: return
 
     val params = currentState.params
-    val found = currentState.optionsState as? MessageOptionsState.Found ?: return
+    val optionsState = currentState.optionsState
     val clipboardManager = LocalClipboard.current
     val messageCopyActions = rememberMessageCopyActions()
     val scope = rememberCoroutineScope()
 
-    when (found) {
-        is MessageOptionsState.Found.RegularMessage -> {
+    when (optionsState) {
+        is MessageOptionsState.RegularMessage -> {
             MessageOptionsDialog(
                 gifActions = {
-                    found.gifs.forEach { gif ->
+                    optionsState.gifs.forEach { gif ->
                         GifFavoriteAction(
                             gif = TwitchGifPickerItem(gif.id, gif.altText, gif.url, gif.url.toTwitchGifLoadUrl(), 200, 200, null),
-                            showTitle = found.gifs.size > 1,
+                            showTitle = optionsState.gifs.size > 1,
                             onDone = messageOptionsViewModel::dismiss,
                         )
                     }
                 },
                 channel = params.channel?.value,
-                canModerate = found.canModerate,
-                canReply = found.replyAction != null,
+                canModerate = optionsState.canModerate,
+                canReply = optionsState.replyAction != null,
                 canCopy = params.canCopy,
                 canJump = params.canJump,
-                hasReplyThread = found.hasReplyThread,
-                urls = found.urls,
+                hasReplyThread = optionsState.hasReplyThread,
+                urls = optionsState.urls,
                 onJumpToMessage = {
                     params.channel?.let { channel ->
                         onJumpToMessage(params.messageId, channel)
                     }
                 },
                 onReply = {
-                    when (val action = found.replyAction) {
-                        MessageReplyAction.Channel -> chatInputViewModel.setReplying(true, found.messageId, found.replyName, found.originalMessage)
+                    when (val action = optionsState.replyAction) {
+                        MessageReplyAction.Channel -> chatInputViewModel.startReply(optionsState.messageId, optionsState.replyName, optionsState.originalMessage)
 
                         MessageReplyAction.JumpToChannel -> params.channel?.let { channel ->
-                            onReplyToMessage(found.messageId, channel, found.replyName, found.originalMessage)
+                            onReplyToMessage(optionsState.messageId, channel, optionsState.replyName, optionsState.originalMessage)
                         }
 
                         is MessageReplyAction.Whisper -> {
@@ -83,20 +83,20 @@ fun MessageOptionsSheetContainer(
                     }
                 },
                 onReplyToOriginal = {
-                    chatInputViewModel.setReplying(true, found.rootThreadId, found.rootThreadName ?: found.replyName, found.rootThreadMessage.orEmpty())
+                    chatInputViewModel.startReply(optionsState.rootThreadId, optionsState.rootThreadName ?: optionsState.replyName, optionsState.rootThreadMessage.orEmpty())
                 },
                 onViewThread = {
-                    sheetNavigationViewModel.openReplies(found.rootThreadId, found.replyName)
+                    sheetNavigationViewModel.openReplies(optionsState.rootThreadId, optionsState.replyName)
                 },
                 onCopy = {
-                    messageCopyActions.copyMessage(found.originalMessage)
+                    messageCopyActions.copyMessage(optionsState.originalMessage)
                 },
                 onCopyFullMessage = {
                     messageCopyActions.copyFullMessage(params.fullMessage)
                 },
                 onCopyMessageId = {
                     scope.launch {
-                        clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("message id", found.messageId)))
+                        clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("message id", optionsState.messageId)))
                         mainEventBus.emitEvent(MainEvent.MessageIdCopied)
                     }
                 },
@@ -116,12 +116,12 @@ fun MessageOptionsSheetContainer(
             )
         }
 
-        is MessageOptionsState.Found.AutomodMessage -> {
+        is MessageOptionsState.AutomodMessage -> {
             AutomodMessageOptionsDialog(
-                canModerate = found.canModerate,
+                canModerate = optionsState.canModerate,
                 startWithBan = params.startWithBan,
                 onCopy = {
-                    messageCopyActions.copyMessage(found.originalMessage)
+                    messageCopyActions.copyMessage(optionsState.originalMessage)
                 },
                 onBan = messageOptionsViewModel::banUser,
                 onUnban = messageOptionsViewModel::unbanUser,

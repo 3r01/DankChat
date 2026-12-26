@@ -132,6 +132,7 @@
     <string name="system_message_connected">Połączono</string>
     <string name="system_message_reconnected">Ponowne połączenie </string>
     <string name="system_message_channel_non_existent">Ten kanał nie istnieje</string>
+    <string name="system_message_channel_join_failed">Nie udało się dołączyć do tego kanału</string>
     <string name="system_message_disconnected">Rozłączono</string>
     <string name="system_message_history_unavailable_detailed">Usługa historii wiadomości nie jest dostępna (Błąd: %1$s)</string>
     <string name="system_message_history_unavailable">Usługa historii wiadomości nie jest dostępna</string>
@@ -267,6 +268,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Wiadomość usunięta &gt;</string>
     <string name="multi_entry_header_regex">Regex</string>
+    <string name="multi_entry_invalid_regex">Nieprawidłowy regex</string>
     <string name="multi_entry_add_entry">Dodaj wpis</string>
     <string name="login_expired">Logowanie wygasło! Spróbuj zalogować się ponownie.</string>
     <string name="message_history_disclaimer_title">Informacja o historii wiadomości</string>
@@ -437,6 +439,7 @@ Aby zapewnić tą usługę, wspomniany serwis tymczasowo przechowuje wiadomości
     <string name="tts_ignore_list_add_user">Dodaj użytkownika</string>
     <string name="tts_ignore_list_remove_user">Usuń tego użytkownika</string>
     <string name="tts_ignore_list_user_hint">Użytkownik</string>
+    <string name="tts_start_failed">Nie udało się uruchomić TTS</string>
     <string name="recent_upload_deletion_link">Link do usunięcia:\n%1$s</string>
     <string name="recent_uploads_clear">Wyczyść przesłane</string>
     <string name="host">Host</string>
@@ -630,6 +633,34 @@ Aby zapewnić tą usługę, wspomniany serwis tymczasowo przechowuje wiadomości
     <string name="preference_uploader_header">Przesyłanie mediów</string>
     <string name="preference_uploader_configure_title">Konfiguruj przesyłanie</string>
     <string name="preference_uploader_recent_uploads_title">Ostatnio udostępnione</string>
+    <string name="preference_export_header">Eksport</string>
+    <string name="backup_channels_title">Kanały</string>
+    <string name="backup_export">Eksportuj</string>
+    <string name="backup_import">Importuj</string>
+    <string name="backup_copy">Kopiuj do schowka</string>
+    <string name="backup_paste">Wklej ze schowka</string>
+    <string name="backup_channels_description">Eksportuje wszystkie kanały wraz z własnymi nazwami. Import dodaje tylko brakujące kanały</string>
+    <string name="backup_settings_description">Eksportuje wszystkie ustawienia z wyjątkiem twojego logowania</string>
+    <string name="backup_settings_uploader_note">Zawiera twoją własną konfigurację przesyłania</string>
+    <string name="import_data_confirmation">Zastąpić twoje ustawienia, kanały, wyróżnienia i ignorowane zaimportowanymi? Aplikacja uruchomi się potem ponownie.</string>
+    <string name="export_data_done">Wyeksportowano ustawienia</string>
+    <string name="export_data_failed">Nie udało się zapisać pliku</string>
+    <string name="import_data_failed">Nie udało się odczytać tego pliku</string>
+    <string name="import_data_newer_version">Ta kopia zapasowa została utworzona w nowszej wersji DankChat</string>
+    <string name="clipboard_no_export">Schowek nie zawiera eksportu</string>
+    <plurals name="channels_exported">
+        <item quantity="one">Wyeksportowano %1$d kanał</item>
+        <item quantity="few">Wyeksportowano %1$d kanały</item>
+        <item quantity="many">Wyeksportowano %1$d kanałów</item>
+        <item quantity="other">Wyeksportowano %1$d kanału</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">Dodano %1$d kanał</item>
+        <item quantity="few">Dodano %1$d kanały</item>
+        <item quantity="many">Dodano %1$d kanałów</item>
+        <item quantity="other">Dodano %1$d kanału</item>
+    </plurals>
+    <string name="channels_import_none_new">Wszystkie te kanały są już dodane</string>
     <string name="preference_tts_user_ignore_list_title">Lista ignorowanych użytkowników</string>
     <string name="preference_tts_user_ignore_list_summary">Konta tych użytkowników będą ignorowane</string>
     <string name="preference_tools_header">Narzędzia</string>
@@ -664,8 +695,6 @@ Aby zapewnić tą usługę, wspomniany serwis tymczasowo przechowuje wiadomości
     <string name="preference_stream_extensions_summary">Pokazuje nakładki rozszerzeń na odtwarzaczu transmisji</string>
     <string name="preference_keep_stream_while_typing_title">Pokazuj transmisję podczas pisania</string>
     <string name="preference_keep_stream_while_typing_summary">Pokazuje transmisję w pionie, nawet gdy klawiatura lub menu emotek zostawiają mało miejsca na czat</string>
-    <string name="preference_retain_webview_title">Zapobiegaj przeładowaniu transmisji</string>
-    <string name="preference_retain_webview_summary">Umożliwia eksperymentalne zapobieganie przeładowaniu transmisji po zmianie ustawień lub ponownym otwarciu DankChat.</string>
     <string name="preference_show_changelogs">Pokaż dziennik zmian po aktualizacji</string>
     <string name="preference_whats_new_header">Co nowego</string>
     <string name="preference_custom_login_title">Niestandardowy login</string>
@@ -869,6 +898,14 @@ Aby zapewnić tą usługę, wspomniany serwis tymczasowo przechowuje wiadomości
         <item quantity="many">Na żywo z %1$d widzami w %2$s od %3$s</item>
         <item quantity="other">Na żywo z %1$d widzami w %2$s od %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d widz</item>
+        <item quantity="few">%1$d widzów</item>
+        <item quantity="many">%1$d widzów</item>
+        <item quantity="other">%1$d widza</item>
+    </plurals>
+    <string name="stream_info_viewers">Widzowie</string>
+    <string name="stream_info_uptime">Czas nadawania</string>
     <string name="preference_streaminfo_category_title">Pokaż kategorię transmisji</string>
     <string name="preference_streaminfo_category_summary">Wyświetlaj również kategorię transmisji</string>
     <string name="toggle_input">Przełącz pole wprowadzania</string>

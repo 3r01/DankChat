@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.PagerState
@@ -125,7 +127,6 @@ import com.flxrs.dankchat.utils.compose.reportPosition
 import com.flxrs.dankchat.utils.compose.selectedIndicatorBar
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
@@ -153,6 +154,7 @@ fun FloatingToolbar(
     endAligned: Boolean = false,
     showTabs: Boolean = true,
     addChannelTooltipState: TooltipState? = null,
+    onAddChannelTooltipShow: () -> Unit = {},
     onAddChannelTooltipDismiss: () -> Unit = {},
     onSkipTour: () -> Unit = {},
     menuMaxHeightDp: Dp = 0.dp,
@@ -171,17 +173,18 @@ fun FloatingToolbar(
     var toolbarRowHeight by remember { mutableFloatStateOf(0f) }
 
     val hasStream = currentStream != null && streamHeightDp > 0.dp
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    // Split screen can hide the status bar, so the toolbar clears the display cutout as well
+    val topInsetPx = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density)
     val toolbarBottomPx = with(density) {
         // Under a stream the toolbar sits below the video instead of the status bar
         val toolbarTopPx =
             when {
                 hasStream -> streamHeightDp.roundToPx()
-                else -> statusBarTopPx
+                else -> topInsetPx
             }
         when {
             isFullscreen -> 0
-            !showAppBar -> statusBarTopPx
+            !showAppBar -> topInsetPx
             else -> toolbarTopPx + (8.dp.toPx() + 16.dp.toPx()).toInt() + toolbarRowHeight.toInt()
         }
     }
@@ -251,7 +254,7 @@ fun FloatingToolbar(
                 .graphicsLayer { alpha = streamToolbarAlpha() },
     ) {
         val scrimColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-        val statusBarPx = statusBarTopPx.toFloat()
+        val topInset = topInsetPx.toFloat()
         val scrimModifier =
             if (hasStream) {
                 Modifier.fillMaxWidth()
@@ -260,7 +263,7 @@ fun FloatingToolbar(
                     .fillMaxWidth()
                     .drawBehind {
                         if (toolbarRowHeight > 0f) {
-                            val gradientHeight = statusBarPx + 8.dp.toPx() + toolbarRowHeight + 16.dp.toPx()
+                            val gradientHeight = topInset + 8.dp.toPx() + toolbarRowHeight + 16.dp.toPx()
                             drawRect(
                                 brush =
                                     Brush.verticalGradient(
@@ -272,7 +275,7 @@ fun FloatingToolbar(
                                 size = Size(size.width, gradientHeight),
                             )
                         }
-                    }.padding(top = with(density) { WindowInsets.statusBars.getTop(density).toDp() } + 8.dp)
+                    }.padding(top = with(density) { topInsetPx.toDp() } + 8.dp)
             }
 
         Column(modifier = scrimModifier) {
@@ -752,9 +755,10 @@ fun FloatingToolbar(
                                                     addChannelTooltipState.show()
                                                 }
                                                 LaunchedEffect(Unit) {
-                                                    snapshotFlow { addChannelTooltipState.isVisible }
-                                                        .dropWhile { !it } // skip initial false
-                                                        .first { !it } // wait for dismiss (any cause)
+                                                    val isVisible = snapshotFlow { addChannelTooltipState.isVisible }
+                                                    isVisible.first { it }
+                                                    onAddChannelTooltipShow()
+                                                    isVisible.first { !it } // wait for dismiss (any cause)
                                                     onAddChannelTooltipDismiss()
                                                 }
                                                 TooltipBox(

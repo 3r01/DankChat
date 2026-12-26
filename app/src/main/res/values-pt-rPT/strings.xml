@@ -127,6 +127,7 @@
     <string name="system_message_connected">Conectado</string>
     <string name="system_message_reconnected">Reconectado</string>
     <string name="system_message_channel_non_existent">Este canal não existe.</string>
+    <string name="system_message_channel_join_failed">Falha ao entrar neste canal</string>
     <string name="system_message_disconnected">Desconectado</string>
     <string name="system_message_history_unavailable_detailed">Serviço de histórico de mensagens indisponível (Erro %1$s)</string>
     <string name="system_message_history_unavailable">Serviço de histórico de mensagens indisponível</string>
@@ -260,6 +261,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Mensagem apagada &gt;</string>
     <string name="multi_entry_header_regex">Expressão regular</string>
+    <string name="multi_entry_invalid_regex">Expressão regular inválida</string>
     <string name="multi_entry_add_entry">Adicionar uma entrada</string>
     <string name="login_expired">Sessão expirada! Tenta fazer login novamente.</string>
     <string name="message_history_disclaimer_title">Aviso de histórico de mensagem</string>
@@ -424,6 +426,7 @@
     <string name="tts_ignore_list_add_user">Adicionar um utilizador</string>
     <string name="tts_ignore_list_remove_user">Remover utilizador</string>
     <string name="tts_ignore_list_user_hint">Utilizador</string>
+    <string name="tts_start_failed">Falha ao iniciar o TTS</string>
     <string name="recent_upload_deletion_link">Link de exclusão:\n%1$s</string>
     <string name="recent_uploads_clear">Limpar carregamentos</string>
     <string name="host">Anfitrião</string>
@@ -617,6 +620,32 @@
     <string name="preference_uploader_header">Carregador de mídia</string>
     <string name="preference_uploader_configure_title">Configurar carregador</string>
     <string name="preference_uploader_recent_uploads_title">Carregamentos recentes</string>
+    <string name="preference_export_header">Exportar</string>
+    <string name="backup_channels_title">Canais</string>
+    <string name="backup_export">Exportar</string>
+    <string name="backup_import">Importar</string>
+    <string name="backup_copy">Copiar para a área de transferência</string>
+    <string name="backup_paste">Colar da área de transferência</string>
+    <string name="backup_channels_description">Exporta todos os canais com os nomes personalizados. A importação só adiciona os canais em falta</string>
+    <string name="backup_settings_description">Exporta todas as definições, exceto a tua sessão</string>
+    <string name="backup_settings_uploader_note">Inclui a tua configuração personalizada do carregador</string>
+    <string name="import_data_confirmation">Substituir as tuas definições, canais, destaques e ignorados pelos importados? A aplicação reinicia a seguir.</string>
+    <string name="export_data_done">Definições exportadas</string>
+    <string name="export_data_failed">Não foi possível guardar o ficheiro</string>
+    <string name="import_data_failed">Não foi possível ler este ficheiro</string>
+    <string name="import_data_newer_version">Esta cópia de segurança foi criada por uma versão mais recente do DankChat</string>
+    <string name="clipboard_no_export">A área de transferência não contém uma exportação</string>
+    <plurals name="channels_exported">
+        <item quantity="one">%1$d canal exportado</item>
+        <item quantity="many">%1$d canais exportados</item>
+        <item quantity="other">%1$d canais exportados</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">%1$d canal adicionado</item>
+        <item quantity="many">%1$d canais adicionados</item>
+        <item quantity="other">%1$d canais adicionados</item>
+    </plurals>
+    <string name="channels_import_none_new">Todos estes canais já foram adicionados</string>
     <string name="preference_tts_user_ignore_list_title">Lista de utilizadores ignorados</string>
     <string name="preference_tts_user_ignore_list_summary">Lista de utilizadores/contas que serão ignoradas</string>
     <string name="preference_tools_header">Ferramentas</string>
@@ -651,8 +680,6 @@
     <string name="preference_stream_extensions_summary">Mostra as sobreposições de extensões no leitor da stream</string>
     <string name="preference_keep_stream_while_typing_title">Manter a stream visível ao escrever</string>
     <string name="preference_keep_stream_while_typing_summary">Mostra a stream na vertical mesmo quando o teclado ou o menu de emotes deixam pouco espaço para o chat</string>
-    <string name="preference_retain_webview_title">Impedir recarregamentos da stream</string>
-    <string name="preference_retain_webview_summary">Permite a prevenção experimental de recargas da stream após mudanças da orientação ou reabertura do DankChat.</string>
     <string name="preference_show_changelogs">Mostrar lista de alterações após uma actualização</string>
     <string name="preference_whats_new_header">O que há de novo</string>
     <string name="preference_custom_login_title">Início de sessão customizado</string>
@@ -852,6 +879,13 @@
         <item quantity="many">Em direto com %1$d de espectadores em %2$s durante %3$s</item>
         <item quantity="other">Em direto com %1$d espectadores em %2$s durante %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d espectador</item>
+        <item quantity="many">%1$d de espectadores</item>
+        <item quantity="other">%1$d espectadores</item>
+    </plurals>
+    <string name="stream_info_viewers">Espectadores</string>
+    <string name="stream_info_uptime">Tempo no ar</string>
     <string name="preference_streaminfo_category_title">Mostrar categoria da transmissão</string>
     <string name="preference_streaminfo_category_summary">Mostrar também a categoria da transmissão</string>
     <string name="badge_broadcaster">Transmissor</string>

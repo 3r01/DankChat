@@ -15,6 +15,7 @@ import com.flxrs.dankchat.ui.chat.emotemenu.EmoteMenuUiState
 import com.flxrs.dankchat.utils.extensions.flatMapLatestOrDefault
 import com.flxrs.dankchat.utils.extensions.toEmoteItems
 import com.flxrs.dankchat.utils.extensions.toEmoteItemsWithFront
+import com.flxrs.dankchat.utils.extensions.toRecentEmoteItems
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.KoinViewModel
@@ -46,10 +48,11 @@ class EmoteMenuViewModel(
     private val emotes =
         activeChannel
             .flatMapLatestOrDefault(Emotes()) { dataRepository.getEmotes(it) }
+            .flowOn(dispatchersProvider.default)
 
     private val recentEmotes =
         emoteUsageRepository.getRecentUsages().distinctUntilChanged { old, new ->
-            new.all { newEmote -> old.any { it.emoteId == newEmote.emoteId } }
+            new.all { newEmote -> old.any { it.emoteId == newEmote.emoteId && it.provider == newEmote.provider } }
         }
 
     private val emoteTabItems =
@@ -58,9 +61,7 @@ class EmoteMenuViewModel(
                 val sortedEmotes = emotes.sorted
                 val availableRecents =
                     recentEmotes.mapNotNull { usage ->
-                        sortedEmotes
-                            .firstOrNull { it.id == usage.emoteId }
-                            ?.copy(emoteType = EmoteType.RecentUsageEmote)
+                        sortedEmotes.firstOrNull { usage.matches(it) }
                     }
 
                 val groupedByType =
@@ -80,7 +81,7 @@ class EmoteMenuViewModel(
                         }
                     }
                 listOf(
-                    async { EmoteMenuTabItem(EmoteMenuTab.RECENT, availableRecents.toEmoteItems()) },
+                    async { EmoteMenuTabItem(EmoteMenuTab.RECENT, availableRecents.toRecentEmoteItems()) },
                     async { EmoteMenuTabItem(EmoteMenuTab.SUBS, groupedByType[EmoteMenuTab.SUBS].toEmoteItemsWithFront(channel)) },
                     async { EmoteMenuTabItem(EmoteMenuTab.CHANNEL, groupedByType[EmoteMenuTab.CHANNEL].orEmpty().toEmoteItems()) },
                     async { EmoteMenuTabItem(EmoteMenuTab.GLOBAL, groupedByType[EmoteMenuTab.GLOBAL].orEmpty().toEmoteItems()) },

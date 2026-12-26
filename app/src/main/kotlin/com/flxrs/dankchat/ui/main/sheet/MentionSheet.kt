@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -116,7 +117,14 @@ fun MentionSheet(
 
     val whisperMentionCount by mentionViewModel.whisperMentionCount.collectAsStateWithLifecycle()
 
+    DisposableEffect(mentionViewModel) {
+        mentionViewModel.onSheetOpened(pagerState.currentPage)
+        onDispose { mentionViewModel.onSheetClosed() }
+    }
+
     SideEffect(pagerState.currentPage) {
+        // The other tab was not scrolled to hide the toolbar
+        toolbarVisible = true
         onTabChange(pagerState.currentPage)
         mentionViewModel.setCurrentTab(pagerState.currentPage)
         when (pagerState.currentPage) {

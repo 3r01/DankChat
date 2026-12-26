@@ -40,14 +40,14 @@ private val logger = KotlinLogging.logger("ChatViewModel")
 
 @KoinViewModel
 class ChatViewModel(
-    @InjectedParam private val channel: UserName,
+    @InjectedParam channel: UserName,
     private val chatMessageRepository: ChatMessageRepository,
     chatMessageMapper: ChatMessageMapper,
     private val helixApiClient: HelixApiClient,
     private val authDataStore: AuthDataStore,
-    private val preferenceStore: DankChatPreferenceStore,
     private val appearanceSettingsDataStore: AppearanceSettingsDataStore,
     chatSettingsDataStore: ChatSettingsDataStore,
+    preferenceStore: DankChatPreferenceStore,
     dispatchersProvider: DispatchersProvider,
 ) : ViewModel() {
     val chatDisplaySettings: StateFlow<ChatDisplaySettings> =
@@ -199,7 +199,7 @@ data class ChatDisplaySettings(
     val animateGifs: Boolean = true,
     val fullscreenButtonOpacity: Float = 0.75f,
     val requireFullscreenExitConfirmation: Boolean = false,
-    val fabAnchor: FabAnchor = FabAnchor.BottomEnd,
+    val fabAnchor: FabAnchor = FabAnchor.TopEnd,
     val fabOffsetXFraction: Float = 0f,
     val fabOffsetYFraction: Float = 0f,
 )

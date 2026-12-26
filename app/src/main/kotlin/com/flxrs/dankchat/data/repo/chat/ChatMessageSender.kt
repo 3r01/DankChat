@@ -5,6 +5,7 @@ import com.flxrs.dankchat.data.UserName
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
 import com.flxrs.dankchat.data.api.helix.HelixApiException
 import com.flxrs.dankchat.data.api.helix.HelixError
+import com.flxrs.dankchat.data.api.helix.dto.DropReasonDto
 import com.flxrs.dankchat.data.api.helix.dto.SendChatMessageRequestDto
 import com.flxrs.dankchat.data.api.seventv.SevenTVApiClient
 import com.flxrs.dankchat.data.auth.AuthDataStore
@@ -17,11 +18,14 @@ import com.flxrs.dankchat.preferences.developer.ChatSendProtocol
 import com.flxrs.dankchat.preferences.developer.DeveloperSettingsDataStore
 import com.flxrs.dankchat.utils.extensions.INVISIBLE_CHAR
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Single
 import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger("ChatMessageSender")
 private val LINE_BREAK_REGEX = "[\\r\\n]+".toRegex()
+private const val AUTOMOD_HELD_CODE = "automod_held"
 
 @Single
 class ChatMessageSender(
@@ -35,14 +39,17 @@ class ChatMessageSender(
     private val sevenTVApiClient: SevenTVApiClient,
     private val emoteRepository: EmoteRepository,
     private val chatSettingsDataStore: ChatSettingsDataStore,
+    private val sendWaitRepository: SendWaitRepository,
 ) {
     private val nextSevenTVActivity = ConcurrentHashMap<UserName, Long>()
+    private val helixSendLocks = ConcurrentHashMap<UserName, Mutex>()
 
     suspend fun send(
         channel: UserName,
         message: String,
         replyId: String? = null,
         forceIrc: Boolean = false,
+        isRepeated: Boolean = false,
     ) {
         // A line break ends an IRC command, so pasted multi-line text would otherwise run as raw commands
         val singleLine = message.replace(LINE_BREAK_REGEX, " ")
@@ -53,7 +60,7 @@ class ChatMessageSender(
         val protocol = developerSettingsDataStore.current().chatSendProtocol
         when {
             forceIrc || protocol == ChatSendProtocol.IRC -> sendViaIrc(channel, singleLine, replyId)
-            else -> sendViaHelix(channel, singleLine, replyId)
+            else -> sendViaHelix(channel, singleLine, replyId, isRepeated)
         }
         updateSevenTVActivity(channel)
     }
@@ -111,8 +118,25 @@ class ChatMessageSender(
         channel: UserName,
         message: String,
         replyId: String?,
+        isRepeated: Boolean,
     ) {
         val trimmedMessage = message.trimEnd()
+        // The input is already cleared, a message that fails stays available in the history
+        chatEventProcessor.addMessageToHistory(channel, trimmedMessage)
+        when {
+            // The order of identical messages doesn't matter, waiting would slow them down and pile them up
+            isRepeated -> postHelixMessage(channel, trimmedMessage, replyId)
+
+            // Requests can overtake each other, and the duplicate check needs the result of the previous message
+            else -> helixSendLocks.getOrPut(channel) { Mutex() }.withLock { postHelixMessage(channel, trimmedMessage, replyId) }
+        }
+    }
+
+    private suspend fun postHelixMessage(
+        channel: UserName,
+        trimmedMessage: String,
+        replyId: String?,
+    ) {
         val senderId =
             authDataStore.userIdString ?: run {
                 postError(channel, SystemMessageType.SendNotLoggedIn)
@@ -141,14 +165,7 @@ class ChatMessageSender(
                         chatMessageRepository.incrementSentMessageCount(ChatSendProtocol.Helix)
                     }
 
-                    else -> {
-                        val type =
-                            when (val reason = response.dropReason) {
-                                null -> SystemMessageType.SendNotDelivered
-                                else -> SystemMessageType.SendDropped(reason.message, reason.code)
-                            }
-                        postError(channel, type)
-                    }
+                    else -> handleDroppedMessage(channel, response.dropReason)
                 }
             },
             onFailure = { throwable ->
@@ -156,6 +173,24 @@ class ChatMessageSender(
                 postError(channel, throwable.toSendErrorType())
             },
         )
+    }
+
+    private fun handleDroppedMessage(
+        channel: UserName,
+        reason: DropReasonDto?,
+    ) {
+        if (reason == null) {
+            postError(channel, SystemMessageType.SendNotDelivered)
+            return
+        }
+
+        sendWaitRepository.onMessageRejected(channel, reason.code, reason.message)
+        when {
+            // EventSub posts its own message for held messages
+            reason.code == AUTOMOD_HELD_CODE && chatConnector.connectedAndHasUserMessageTopic -> chatMessageRepository.incrementSendFailureCount()
+
+            else -> postError(channel, SystemMessageType.SendDropped(reason.message, reason.code))
+        }
     }
 
     private fun bypassDuplicateIfNeeded(

@@ -68,6 +68,5 @@ fun EmoteType.toChatMessageEmoteType(): ChatMessageEmoteType = when (this) {
     is EmoteType.ChannelTwitchBitEmote,
     is EmoteType.ChannelTwitchFollowerEmote,
     EmoteType.GlobalTwitchEmote,
-    EmoteType.RecentUsageEmote,
     -> ChatMessageEmoteType.TwitchEmote
 }

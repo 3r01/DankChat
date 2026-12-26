@@ -103,7 +103,8 @@ private fun rememberIsPageCollectionActive(
 @Stable
 internal class ChatPagerCallbacks(
     val onOpenReplies: (String, UserName) -> Unit,
-    val onRecover: () -> Unit,
+    val onShowInput: () -> Unit,
+    val onExitFullscreen: () -> Unit,
     val onScrollToBottom: () -> Unit,
     val onTourAdvance: () -> Unit,
     val onTourSkip: () -> Unit,
@@ -203,7 +204,8 @@ internal fun MainScreenPagerContent(
                                     showInput = showInput,
                                     isFullscreen = isFullscreen,
                                     showFabs = !isSheetOpen,
-                                    onRecover = callbacks.onRecover,
+                                    onShowInput = callbacks.onShowInput,
+                                    onExitFullscreen = callbacks.onExitFullscreen,
                                     fabMenuCallbacks = fabMenuCallbacks,
                                     showPinnedMessage = showPinnedMessage,
                                     isToolbarMenuOpen = isToolbarMenuOpen,
@@ -237,7 +239,11 @@ internal fun MainScreenPagerContent(
                                     onScrollDirectionChange = { },
                                     scrollToMessageId = scrollTargets[channel],
                                     onScrollToMessageHandle = { onClearScrollTarget(channel) },
-                                    recoveryFabTooltipState = if (currentTourStep == TourStep.RecoveryFab) recoveryFabTooltipState else null,
+                                    // The neighbour page stays composed, its tooltip popup would clamp into view as a duplicate
+                                    recoveryFabTooltipState = when {
+                                        currentTourStep == TourStep.RecoveryFab && page == composePagerState.currentPage -> recoveryFabTooltipState
+                                        else -> null
+                                    },
                                     onTourAdvance = callbacks.onTourAdvance,
                                     onTourSkip = callbacks.onTourSkip,
                                 )

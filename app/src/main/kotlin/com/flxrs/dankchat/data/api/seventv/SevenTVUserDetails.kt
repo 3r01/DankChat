@@ -4,7 +4,8 @@ import com.flxrs.dankchat.data.UserId
 
 data class SevenTVUserDetails(
     val id: String,
-    val activeEmoteSetId: String,
+    // null while the channel has a 7TV account but no active emote set
+    val activeEmoteSetId: String?,
     val connectionIndex: Int,
     val twitchUserId: UserId?,
 )

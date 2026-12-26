@@ -1,6 +1,11 @@
 package com.flxrs.dankchat.data.repo.emote
 
+import com.flxrs.dankchat.data.DisplayName
+import com.flxrs.dankchat.data.api.bttv.dto.BTTVGlobalEmoteDto
+import com.flxrs.dankchat.data.api.cache.CachedUserEmotes
+import com.flxrs.dankchat.data.api.cache.UserEmoteCache
 import com.flxrs.dankchat.data.api.helix.HelixApiClient
+import com.flxrs.dankchat.data.api.helix.dto.UserEmoteDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVBadgeDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteDataDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteDto
@@ -8,8 +13,11 @@ import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteFileDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteHostDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteOwnerDto
 import com.flxrs.dankchat.data.api.seventv.dto.SevenTVEmoteSetDto
+import com.flxrs.dankchat.data.api.seventv.dto.SevenTVUserDataDto
+import com.flxrs.dankchat.data.api.seventv.dto.SevenTVUserDto
 import com.flxrs.dankchat.data.api.seventv.eventapi.SevenTVEventMessage
 import com.flxrs.dankchat.data.irc.IrcMessage
+import com.flxrs.dankchat.data.repo.channel.Channel
 import com.flxrs.dankchat.data.repo.channel.ChannelRepository
 import com.flxrs.dankchat.data.toDisplayName
 import com.flxrs.dankchat.data.toUserId
@@ -19,6 +27,8 @@ import com.flxrs.dankchat.data.twitch.badge.BadgeSet
 import com.flxrs.dankchat.data.twitch.badge.BadgeVersion
 import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmote
 import com.flxrs.dankchat.data.twitch.emote.ChatMessageEmoteType
+import com.flxrs.dankchat.data.twitch.emote.EmoteType
+import com.flxrs.dankchat.data.twitch.emote.GenericEmote
 import com.flxrs.dankchat.data.twitch.message.EmoteWithPositions
 import com.flxrs.dankchat.data.twitch.message.Message
 import com.flxrs.dankchat.data.twitch.message.PrivMessage
@@ -26,13 +36,19 @@ import com.flxrs.dankchat.data.twitch.message.TwitchGif
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.preferences.chat.ChatSettings
 import com.flxrs.dankchat.preferences.chat.ChatSettingsDataStore
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.impl.annotations.InjectMockKs
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit5.MockKExtension
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.BeforeEach
@@ -40,6 +56,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 @ExtendWith(MockKExtension::class)
 internal class EmoteRepositoryTest {
@@ -52,6 +69,9 @@ internal class EmoteRepositoryTest {
     @MockK
     lateinit var channelRepository: ChannelRepository
 
+    @MockK(relaxUnitFun = true)
+    lateinit var userEmoteCache: UserEmoteCache
+
     @MockK
     lateinit var dispatchersProvider: DispatchersProvider
 
@@ -61,6 +81,7 @@ internal class EmoteRepositoryTest {
     @BeforeEach
     fun setupSettings() {
         every { chatSettings.current() } returns ChatSettings()
+        every { chatSettings.settings } returns flowOf(ChatSettings())
     }
 
     // --- parseTwitchEmotes tests ---
@@ -284,6 +305,136 @@ internal class EmoteRepositoryTest {
             assertEquals(expected = "forsenE", actual = parsed.message.substring(emote.position.first, emote.position.last))
         }
     }
+
+    @Test
+    fun `twitch emote urls are built from the emote id for every position`() {
+        val emotes = listOf(EmoteWithPositions(id = "25", positions = listOf(0..4, 6..10)), EmoteWithPositions(id = "emotesv2_abc", positions = listOf(12..16)))
+        val result = emoteRepository.parseTwitchEmotes(
+            emotesWithPositions = emotes,
+            message = "Kappa Kappa Keepo",
+            supplementaryCodePointPositions = emptyList(),
+            appendedSpaces = emptyList(),
+            removedSpaces = emptyList(),
+            replyMentionOffset = 0,
+        )
+
+        assertEquals(
+            expected = listOf(
+                "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0",
+                "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0",
+                "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_abc/default/dark/3.0",
+            ),
+            actual = result.map { it.url },
+        )
+        assertEquals(
+            expected = listOf(
+                "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0",
+                "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0",
+                "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_abc/default/dark/2.0",
+            ),
+            actual = result.map { it.lowResUrl },
+        )
+    }
+
+    @Test
+    fun `third-party emotes follow their own lists and not the twitch emotes`() = runBlocking {
+        every { dispatchersProvider.default } returns Dispatchers.Unconfined
+        val channel = "forsen".toUserName()
+        val text = "FeelsDankMan monkaS"
+
+        emoteRepository.setBTTVGlobalEmotes(listOf(BTTVGlobalEmoteDto(id = "1", code = "FeelsDankMan")))
+        assertEquals(expected = listOf("FeelsDankMan"), actual = emoteRepository.parse3rdPartyEmotes(text, channel).map { it.code })
+
+        emoteRepository.clearTwitchEmotes()
+        assertEquals(expected = listOf("FeelsDankMan"), actual = emoteRepository.parse3rdPartyEmotes(text, channel).map { it.code })
+
+        emoteRepository.setBTTVGlobalEmotes(listOf(BTTVGlobalEmoteDto(id = "2", code = "monkaS")))
+        assertEquals(expected = listOf("monkaS"), actual = emoteRepository.parse3rdPartyEmotes(text, channel).map { it.code })
+    }
+
+    @Test
+    fun `global twitch smilies use their chat codes instead of their pattern names`() = runBlocking {
+        every { dispatchersProvider.default } returns Dispatchers.Unconfined
+        val names = TWITCH_SMILEY_CODES.keys + "Kappa"
+        val dtos = names.mapIndexed { index, name -> UserEmoteDto(id = "$index", name = name, emoteType = "smilies", emoteSetId = "0", ownerId = "0") }
+        every { helixApiClient.getUserEmotesFlow(any()) } returns flowOf(dtos)
+        coEvery { userEmoteCache.read(any()) } returns null
+
+        emoteRepository.loadUserEmotes("1".toUserId()).getOrThrow()
+
+        val codes = emoteRepository
+            .getEmotes("forsen".toUserName())
+            .first()
+            .twitchEmotes
+            .map { it.code }
+            .toSet()
+        assertEquals(expected = TWITCH_SMILEY_CODES.values.toSet() + "Kappa", actual = codes)
+    }
+
+    @Test
+    fun `cached twitch emotes stay until the complete list is loaded`() = runBlocking {
+        every { dispatchersProvider.default } returns Dispatchers.Unconfined
+        val userId = "1".toUserId()
+        val ownerId = "22".toUserId()
+        val owner = "forsen".toUserName()
+        val kappa = UserEmoteDto(id = "1", name = "Kappa", emoteType = "globals", emoteSetId = "0", ownerId = "0")
+        val subEmote = UserEmoteDto(id = "2", name = "forsenE", emoteType = "subscriptions", emoteSetId = "5", ownerId = ownerId.value)
+        val pogChamp = UserEmoteDto(id = "3", name = "PogChamp", emoteType = "globals", emoteSetId = "0", ownerId = "0")
+        val secondPage = CompletableDeferred<Unit>()
+        var firstPageCalls = 0
+        coEvery { userEmoteCache.read(userId) } returns CachedUserEmotes(savedAtMillis = 0, emotes = listOf(kappa, subEmote), ownerNames = mapOf(ownerId to owner))
+        every { helixApiClient.getUserEmotesFlow(userId) } returns
+            flow {
+                emit(listOf(kappa))
+                secondPage.await()
+                emit(listOf(pogChamp))
+            }
+
+        val load = launch(start = CoroutineStart.UNDISPATCHED) { emoteRepository.loadUserEmotes(userId) { firstPageCalls++ }.getOrThrow() }
+
+        assertEquals(
+            expected = listOf("Kappa" to EmoteType.GlobalTwitchEmote, "forsenE" to EmoteType.ChannelTwitchEmote(owner)),
+            actual = twitchEmotes().map { it.code to it.emoteType },
+        )
+        assertEquals(expected = 1, actual = firstPageCalls)
+
+        secondPage.complete(Unit)
+        load.join()
+
+        assertEquals(expected = listOf("Kappa", "PogChamp"), actual = twitchEmotes().map { it.code })
+        assertEquals(expected = 1, actual = firstPageCalls)
+        coVerify { userEmoteCache.write(userId, listOf(kappa, pogChamp), emptyMap()) }
+    }
+
+    @Test
+    fun `loaded twitch emotes are cached with the names of their owners`() = runBlocking {
+        every { dispatchersProvider.default } returns Dispatchers.Unconfined
+        val userId = "1".toUserId()
+        val ownerId = "22".toUserId()
+        val owner = "forsen".toUserName()
+        val subEmote = UserEmoteDto(id = "2", name = "forsenE", emoteType = "subscriptions", emoteSetId = "5", ownerId = ownerId.value)
+        coEvery { userEmoteCache.read(userId) } returns null
+        every { helixApiClient.getUserEmotesFlow(userId) } returns flowOf(listOf(subEmote))
+        coEvery { channelRepository.getChannelsByIds(listOf(ownerId)) } returns
+            listOf(Channel(id = ownerId, name = owner, displayName = DisplayName("forsen"), avatarUrl = null))
+
+        emoteRepository.loadUserEmotes(userId).getOrThrow()
+
+        assertEquals(expected = listOf(EmoteType.ChannelTwitchEmote(owner)), actual = twitchEmotes().map { it.emoteType })
+        coVerify { userEmoteCache.write(userId, listOf(subEmote), mapOf(ownerId to owner)) }
+    }
+
+    @Test
+    fun `clearing twitch emotes clears their cache`() = runBlocking {
+        emoteRepository.clearTwitchEmotes()
+
+        coVerify { userEmoteCache.clear() }
+    }
+
+    private suspend fun twitchEmotes(): List<GenericEmote> = emoteRepository
+        .getEmotes("forsen".toUserName())
+        .first()
+        .twitchEmotes
 
     @Test
     fun `reply with emote between emojis`() {
@@ -578,6 +729,24 @@ internal class EmoteRepositoryTest {
         assertEquals(listOf(13..18), result.gifPositions)
     }
 
+    @Test
+    fun `emote set that was turned off no longer belongs to the channel`() {
+        every { dispatchersProvider.default } returns Dispatchers.Unconfined
+        every { chatSettings.settings } returns flowOf(ChatSettings())
+        val channel = "forsen".toUserName()
+        val user = SevenTVUserDto(id = "1", user = SevenTVUserDataDto(id = "user", connections = emptyList()), emoteSet = SevenTVEmoteSetDto(id = "set", name = "set", emotes = null))
+
+        runBlocking {
+            emoteRepository.setSevenTVEmotes(channel, user)
+            assertEquals(expected = channel, actual = emoteRepository.getChannelForSevenTVEmoteSet("set"))
+
+            emoteRepository.setSevenTVEmotes(channel, user.copy(emoteSet = null))
+        }
+
+        assertNull(emoteRepository.getChannelForSevenTVEmoteSet("set"))
+        assertEquals(expected = "user", actual = emoteRepository.getSevenTVUserDetails(channel)?.id)
+    }
+
     private fun gifMessage(
         text: String,
         gifs: String,
@@ -595,6 +764,30 @@ internal class EmoteRepositoryTest {
     }
 
     companion object {
+        // Names as the Helix user emotes endpoint returns them for the global smilies
+        private val TWITCH_SMILEY_CODES =
+            mapOf(
+                "[oO](_|\\.)[oO]" to "O_o",
+                "\\&lt\\;3" to "<3",
+                "\\:-?(p|P)" to ":P",
+                "\\:-?[z|Z|\\|]" to ":Z",
+                "\\:-?\\)" to ":)",
+                "\\;-?(p|P)" to ";P",
+                "R-?\\)" to "R)",
+                "\\&gt\\;\\(" to ">(",
+                "\\:-?(o|O)" to ":O",
+                "\\:-?[\\\\/]" to ":/",
+                "\\:-?\\(" to ":(",
+                "\\:-?D" to ":D",
+                "\\;-?\\)" to ";)",
+                "B-?\\)" to "B)",
+                "#-?[\\/]" to "#/",
+                ":-?(?:7|L)" to ":7",
+                "\\&lt\\;\\]" to "<]",
+                "\\:-?(S|s)" to ":s",
+                "\\:\\&gt\\;" to ":>",
+            )
+
         // Captured from #forsen via recent-messages, Twitch kept the double space after ">dart"
         private val REAL_DOUBLE_SPACE_MESSAGE =
             "@room-id=22484632;flags;historical=1;user-type;badges=subscriber/6,bloom-badge/4;id=c821bbf9-0ee3-4a6b-bfcd-13cf2fa08ece;" +

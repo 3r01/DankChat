@@ -16,7 +16,6 @@ import io.ktor.util.collections.ConcurrentSet
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -25,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,6 +99,7 @@ class ChatConnection(
 
     private val receiveChannel = Channel<ChatEvent>(capacity = Channel.BUFFERED)
 
+    @Volatile
     private var awaitingPong = false
 
     @Volatile
@@ -128,12 +129,17 @@ class ChatConnection(
                 val currentSession = session ?: return@collect
 
                 channelsToJoin
-                    .filter { it in channels }
                     .chunked(JOIN_CHUNK_SIZE)
-                    .forEach { chunk ->
+                    .forEach { queued ->
                         // A reconnect queues a full join on the new session, drop the rest of this one
                         if (session !== currentSession || !_connected.value) {
                             return@collect
+                        }
+
+                        // Chunks wait for the ones before them, a channel removed in the meantime is skipped
+                        val chunk = queued.filter { it in channels }
+                        if (chunk.isEmpty()) {
+                            return@forEach
                         }
 
                         runCatching { currentSession.joinChannels(chunk) }
@@ -198,18 +204,20 @@ class ChatConnection(
 
         currentUserName = authDataStore.userName
         currentOAuth = authDataStore.oAuthKey
-        awaitingPong = false
 
         connectionJob =
             scope.launch(webSocketCoroutineExceptionHandler("Chat $chatConnectionType")) {
                 var retryCount = 1
-                while (retryCount <= RECONNECT_MAX_ATTEMPTS) {
+                while (true) {
                     var serverRequestedReconnect = false
+                    var loginFailed = false
                     try {
                         client.webSocket(url) {
                             session = this
                             _connected.value = true
                             retryCount = 1
+                            // A pong still pending from the previous session never arrives
+                            awaitingPong = false
 
                             val auth = currentOAuth?.takeIf { !isAnonymous } ?: "NaM"
                             val nick = currentUserName?.takeIf { !isAnonymous } ?: "justinfan12781923"
@@ -236,9 +244,14 @@ class ChatConnection(
                                     pongReceived?.complete(Unit)
 
                                     text.removeSuffix("\r\n").split("\r\n").forEach { line ->
-                                        val ircMessage = IrcMessage.parse(line)
+                                        val ircMessage =
+                                            runCatching { IrcMessage.parse(line) }.getOrElse {
+                                                logger.warn(it) { "[$chatConnectionType] skipping malformed line" }
+                                                return@forEach
+                                            }
                                         if (ircMessage.isLoginFailed()) {
                                             logger.error { "[$chatConnectionType] authentication failed with expired token, closing connection.." }
+                                            loginFailed = true
                                             receiveChannel.send(ChatEvent.LoginFailed)
                                             return@webSocket
                                         }
@@ -262,7 +275,12 @@ class ChatConnection(
                                             }
 
                                             "366" -> {
-                                                receiveChannel.send(ChatEvent.Connected(ircMessage.params[1].substring(1).toUserName(), isAnonymous))
+                                                val channel =
+                                                    ircMessage.params
+                                                        .getOrNull(1)
+                                                        ?.substring(1)
+                                                        ?.toUserName() ?: return@forEach
+                                                receiveChannel.send(ChatEvent.Connected(channel, isAnonymous))
                                             }
 
                                             "PING" -> {
@@ -281,7 +299,11 @@ class ChatConnection(
 
                                             else -> {
                                                 if (ircMessage.command == "NOTICE" && ircMessage.tags["msg-id"] == "msg_channel_suspended") {
-                                                    channelsAttemptedToJoin.remove(ircMessage.params[0].substring(1).toUserName())
+                                                    ircMessage.params
+                                                        .getOrNull(0)
+                                                        ?.substring(1)
+                                                        ?.toUserName()
+                                                        ?.let(channelsAttemptedToJoin::remove)
                                                 }
                                                 receiveChannel.send(ChatEvent.Message(ircMessage))
                                             }
@@ -298,14 +320,29 @@ class ChatConnection(
                         channelsAttemptedToJoin.clear()
                         receiveChannel.send(ChatEvent.Closed)
 
-                        if (!serverRequestedReconnect) {
-                            logger.info { "[$chatConnectionType] connection closed" }
-                            return@launch
+                        when {
+                            loginFailed -> {
+                                logger.info { "[$chatConnectionType] connection closed after failed login" }
+                                return@launch
+                            }
+
+                            serverRequestedReconnect -> {
+                                logger.info { "[$chatConnectionType] reconnecting after server request" }
+                            }
+
+                            !serviceActive.value -> {
+                                logger.info { "[$chatConnectionType] connection closed, foreground service inactive, not retrying" }
+                                return@launch
+                            }
+
+                            else -> {
+                                logger.info { "[$chatConnectionType] connection closed by the server, reconnecting" }
+                                delay(RECONNECT_BASE_DELAY + randomJitter())
+                            }
                         }
-                        logger.info { "[$chatConnectionType] reconnecting after server request" }
-                    } catch (t: CancellationException) {
-                        throw t
                     } catch (t: Throwable) {
+                        // Ktor also throws a CancellationException for a send on a closed socket, that one has to be retried
+                        ensureActive()
                         logger.error { "[$chatConnectionType] connection failed: $t" }
                         _connected.value = false
                         session = null
@@ -321,13 +358,9 @@ class ChatConnection(
                         val jitter = randomJitter()
                         val reconnectDelay = RECONNECT_BASE_DELAY * (1 shl (retryCount - 1))
                         delay(reconnectDelay + jitter)
-                        retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_ATTEMPTS)
+                        retryCount = (retryCount + 1).coerceAtMost(RECONNECT_MAX_BACKOFF_STEPS)
                     }
                 }
-
-                logger.error { "[$chatConnectionType] connection failed after $RECONNECT_MAX_ATTEMPTS retries" }
-                _connected.value = false
-                session = null
             }
     }
 
@@ -448,7 +481,7 @@ class ChatConnection(
         private const val IRC_URL = "wss://irc-ws.chat.twitch.tv"
         private const val MAX_JITTER = 250L
         private val RECONNECT_BASE_DELAY = 1.seconds
-        private const val RECONNECT_MAX_ATTEMPTS = 4
+        private const val RECONNECT_MAX_BACKOFF_STEPS = 4
         private val PING_INTERVAL = 5.minutes
         private val PONG_TIMEOUT = 10.seconds
         private val JOIN_CHECK_DELAY = 10.seconds

@@ -36,6 +36,7 @@ internal class BTTVLiveUpdateEmoteRepositoryTest {
     private val repository =
         EmoteRepository(
             helixApiClient = mockk<HelixApiClient>(),
+            userEmoteCache = mockk(),
             chatSettingsDataStore = chatSettingsDataStore,
             channelRepository = mockk<ChannelRepository>(),
             dispatchersProvider = dispatchersProvider,

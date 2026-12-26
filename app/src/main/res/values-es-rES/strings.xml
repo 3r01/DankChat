@@ -127,6 +127,7 @@
     <string name="system_message_connected">Conectado</string>
     <string name="system_message_reconnected">Reconectado</string>
     <string name="system_message_channel_non_existent">Este canal no existe</string>
+    <string name="system_message_channel_join_failed">Error al unirse a este canal</string>
     <string name="system_message_disconnected">Desconectado</string>
     <string name="system_message_history_unavailable_detailed">Servicio de historial de mensajes no disponible (Error %1$s)</string>
     <string name="system_message_history_unavailable">Servicio de historial de mensajes no disponible</string>
@@ -260,6 +261,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Mensaje eliminado&gt;</string>
     <string name="multi_entry_header_regex">Regex</string>
+    <string name="multi_entry_invalid_regex">Regex no válida</string>
     <string name="multi_entry_add_entry">Añadir entrada</string>
     <string name="login_expired">¡El inicio de sesión ha expirado! Intenta iniciar sesión de nuevo.</string>
     <string name="message_history_disclaimer_title">Descargo de responsabilidad sobre mensajes recientes</string>
@@ -430,6 +432,7 @@ Mira esta guía para más ayuda: https://wiki.chatterino.com/Image%20Uploader/</
     <string name="tts_ignore_list_add_user">Añadir usuario</string>
     <string name="tts_ignore_list_remove_user">Eliminar usuario</string>
     <string name="tts_ignore_list_user_hint">Usuario</string>
+    <string name="tts_start_failed">No se pudo iniciar el TTS</string>
     <string name="recent_upload_deletion_link">Link para eliminar:
 %1$s</string>
     <string name="recent_uploads_clear">Vaciar subidas</string>
@@ -624,6 +627,32 @@ Mira esta guía para más ayuda: https://wiki.chatterino.com/Image%20Uploader/</
     <string name="preference_uploader_header">Subidor de multimedia</string>
     <string name="preference_uploader_configure_title">Configurar subidor</string>
     <string name="preference_uploader_recent_uploads_title">Subidas recientes</string>
+    <string name="preference_export_header">Exportar</string>
+    <string name="backup_channels_title">Canales</string>
+    <string name="backup_export">Exportar</string>
+    <string name="backup_import">Importar</string>
+    <string name="backup_copy">Copiar al portapapeles</string>
+    <string name="backup_paste">Pegar desde el portapapeles</string>
+    <string name="backup_channels_description">Exporta todos los canales con sus nombres personalizados. Al importar, solo se añaden los canales que faltan</string>
+    <string name="backup_settings_description">Exporta todos los ajustes excepto tu inicio de sesión</string>
+    <string name="backup_settings_uploader_note">Incluye tu configuración personalizada del subidor</string>
+    <string name="import_data_confirmation">¿Reemplazar tus ajustes, canales, destacados e ignorados por los importados? La aplicación se reiniciará después.</string>
+    <string name="export_data_done">Ajustes exportados</string>
+    <string name="export_data_failed">No se pudo guardar el archivo</string>
+    <string name="import_data_failed">No se pudo leer este archivo</string>
+    <string name="import_data_newer_version">Esta copia de seguridad se creó con una versión más reciente de DankChat</string>
+    <string name="clipboard_no_export">El portapapeles no contiene una exportación</string>
+    <plurals name="channels_exported">
+        <item quantity="one">Se exportó %1$d canal</item>
+        <item quantity="many">Se exportaron %1$d canales</item>
+        <item quantity="other">Se exportaron %1$d canales</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">Se añadió %1$d canal</item>
+        <item quantity="many">Se añadieron %1$d canales</item>
+        <item quantity="other">Se añadieron %1$d canales</item>
+    </plurals>
+    <string name="channels_import_none_new">Todos estos canales ya están añadidos</string>
     <string name="preference_tts_user_ignore_list_title">Lista de ignorados</string>
     <string name="preference_tts_user_ignore_list_summary">Lista de usuarios/cuentas que serán ignorados</string>
     <string name="preference_tools_header">Herramientas</string>
@@ -658,8 +687,6 @@ Mira esta guía para más ayuda: https://wiki.chatterino.com/Image%20Uploader/</
     <string name="preference_stream_extensions_summary">Muestra las superposiciones de extensiones en el reproductor del stream</string>
     <string name="preference_keep_stream_while_typing_title">Mantener el stream visible al escribir</string>
     <string name="preference_keep_stream_while_typing_summary">Muestra el stream en vertical aunque el teclado o el menú de emotes dejen poco espacio para el chat</string>
-    <string name="preference_retain_webview_title">Evitar la recarga de las transmisiones</string>
-    <string name="preference_retain_webview_summary">Activa la prevención experimental de recargas de las transmisiones después de cambios de orientación o al volver a abrir DankChat.</string>
     <string name="preference_show_changelogs">Mostrar cambios después de actualizar</string>
     <string name="preference_whats_new_header">Novedades</string>
     <string name="preference_custom_login_title">Inicio de sesión personalizado</string>
@@ -859,6 +886,13 @@ Mira esta guía para más ayuda: https://wiki.chatterino.com/Image%20Uploader/</
         <item quantity="many">En directo con %1$d de espectadores en %2$s durante %3$s</item>
         <item quantity="other">En directo con %1$d espectadores en %2$s durante %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d espectador</item>
+        <item quantity="many">%1$d de espectadores</item>
+        <item quantity="other">%1$d espectadores</item>
+    </plurals>
+    <string name="stream_info_viewers">Espectadores</string>
+    <string name="stream_info_uptime">Tiempo en directo</string>
     <string name="preference_streaminfo_category_title">Mostrar categoría del stream</string>
     <string name="preference_streaminfo_category_summary">Muestra también la categoría del stream</string>
     <string name="toggle_input">Alternar entrada</string>

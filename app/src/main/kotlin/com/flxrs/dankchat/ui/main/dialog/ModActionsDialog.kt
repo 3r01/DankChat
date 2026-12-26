@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AssistChip
@@ -113,7 +115,7 @@ private fun formatFollowerPreset(minutes: Int): String = when (minutes) {
 fun ModActionsDialog(
     roomState: RoomState?,
     isBroadcaster: Boolean,
-    isStreamActive: Boolean,
+    isLive: Boolean,
     shieldModeActive: Boolean?,
     onSendCommand: (String) -> Unit,
     onAnnounce: () -> Unit,
@@ -135,7 +137,7 @@ fun ModActionsDialog(
                     ModActionsMainView(
                         roomState = roomState,
                         isBroadcaster = isBroadcaster,
-                        isStreamActive = isStreamActive,
+                        isLive = isLive,
                         shieldModeActive = shieldModeActive,
                         onSendCommand = onSendCommand,
                         onShowSubView = { subView = it },
@@ -262,7 +264,7 @@ fun ModActionsDialog(
 private fun ModActionsMainView(
     roomState: RoomState?,
     isBroadcaster: Boolean,
-    isStreamActive: Boolean,
+    isLive: Boolean,
     shieldModeActive: Boolean?,
     onSendCommand: (String) -> Unit,
     onShowSubView: (SubView) -> Unit,
@@ -274,6 +276,7 @@ private fun ModActionsMainView(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
                 .navigationBarsPadding(),
@@ -329,7 +332,7 @@ private fun ModActionsMainView(
                 },
                 label = { Text(stringResource(R.string.mod_actions_announce)) },
             )
-            if (isStreamActive) {
+            if (isLive) {
                 AssistChip(
                     onClick = { onShowSubView(SubView.ShoutoutInput) },
                     label = { Text(stringResource(R.string.mod_actions_shoutout)) },
@@ -338,7 +341,7 @@ private fun ModActionsMainView(
         }
 
         // Broadcaster section
-        if (isBroadcaster && isStreamActive) {
+        if (isBroadcaster && isLive) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             SectionHeader(stringResource(R.string.mod_actions_broadcaster_section))
@@ -514,6 +517,7 @@ private fun PresetChips(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
                 .navigationBarsPadding(),
@@ -556,6 +560,7 @@ private fun FollowerPresetChips(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
                 .navigationBarsPadding(),
@@ -619,6 +624,7 @@ private fun UserInputSubView(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp)
                 .navigationBarsPadding(),
@@ -671,6 +677,7 @@ private fun ClearChatConfirmSubView(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
     ) {
@@ -715,6 +722,7 @@ private fun ShieldModeConfirmSubView(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
     ) {

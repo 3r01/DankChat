@@ -6,10 +6,13 @@ import com.flxrs.dankchat.data.database.dao.UserIgnoreDao
 import com.flxrs.dankchat.data.database.entity.MessageIgnoreEntity
 import com.flxrs.dankchat.data.database.entity.MessageIgnoreEntityType
 import com.flxrs.dankchat.data.toDisplayName
+import com.flxrs.dankchat.data.toUserId
 import com.flxrs.dankchat.data.toUserName
 import com.flxrs.dankchat.data.twitch.message.PrivMessage
+import com.flxrs.dankchat.data.twitch.message.WhisperMessage
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.preferences.DankChatPreferenceStore
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,7 +23,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -36,8 +41,11 @@ internal class IgnoresRepositoryTest {
 
     private val messageIgnoreDao = FakeMessageIgnoreDao()
 
-    private fun createRepository(messageIgnoreDao: MessageIgnoreDao = this.messageIgnoreDao): IgnoresRepository = IgnoresRepository(
-        helixApiClient = mockk<HelixApiClient>(),
+    private fun createRepository(
+        messageIgnoreDao: MessageIgnoreDao = this.messageIgnoreDao,
+        helixApiClient: HelixApiClient = mockk(),
+    ): IgnoresRepository = IgnoresRepository(
+        helixApiClient = helixApiClient,
         messageIgnoreDao = messageIgnoreDao,
         userIgnoreDao = mockk<UserIgnoreDao> { every { getUserIgnoresFlow() } returns flowOf(emptyList()) },
         preferences = mockk<DankChatPreferenceStore>(),
@@ -51,6 +59,44 @@ internal class IgnoresRepositoryTest {
         pattern: String = "",
         replacement: String? = null,
     ) = MessageIgnoreEntity(id = id, enabled = enabled, type = type, pattern = pattern, replacement = replacement)
+
+    @Test
+    fun `successful block is recorded`() = runTest(testDispatcher) {
+        val helixApiClient = mockk<HelixApiClient> { coEvery { blockUser("id".toUserId()) } returns Result.success(Unit) }
+        val repository = createRepository(helixApiClient = helixApiClient)
+
+        val result = repository.addUserBlock("id".toUserId(), "user".toUserName())
+
+        assertTrue(result.isSuccess)
+        assertTrue(repository.isUserBlocked("id".toUserId()))
+    }
+
+    @Test
+    fun `failed block is reported and not recorded`() = runTest(testDispatcher) {
+        val helixApiClient = mockk<HelixApiClient> { coEvery { blockUser("id".toUserId()) } returns Result.failure(IllegalStateException()) }
+        val repository = createRepository(helixApiClient = helixApiClient)
+
+        val result = repository.addUserBlock("id".toUserId(), "user".toUserName())
+
+        assertTrue(result.isFailure)
+        assertFalse(repository.isUserBlocked("id".toUserId()))
+    }
+
+    @Test
+    fun `failed unblock is reported and keeps the block`() = runTest(testDispatcher) {
+        val helixApiClient =
+            mockk<HelixApiClient> {
+                coEvery { blockUser("id".toUserId()) } returns Result.success(Unit)
+                coEvery { unblockUser("id".toUserId()) } returns Result.failure(IllegalStateException())
+            }
+        val repository = createRepository(helixApiClient = helixApiClient)
+        repository.addUserBlock("id".toUserId(), "user".toUserName())
+
+        val result = repository.removeUserBlock("id".toUserId(), "user".toUserName())
+
+        assertTrue(result.isFailure)
+        assertTrue(repository.isUserBlocked("id".toUserId()))
+    }
 
     @Test
     fun `all defaults are added to an empty database`() = runTest(testDispatcher) {
@@ -188,6 +234,92 @@ internal class IgnoresRepositoryTest {
         )
     }
 
+    @Test
+    fun `emoji before a replacement does not affect gif positions`() = runTest(testDispatcher) {
+        messageIgnoreDao.seed(ignoreEntity(id = 1, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad", replacement = "ok"))
+        val repository = createRepository()
+        val message = gifPrivMessage(source = "😂😂 bad [GIF]", gifs = "7-11|gif|https://example.com/a.gif")
+
+        val filtered = assertIs<PrivMessage>(repository.applyIgnores(message))
+
+        assertEquals("😂😂 ok [GIF]", filtered.message)
+        assertEquals(
+            listOf(6..10),
+            filtered.emoteData.gifsWithPositions.map { it.position },
+        )
+    }
+
+    @Test
+    fun `emoji in a replacement counts as one position`() = runTest(testDispatcher) {
+        messageIgnoreDao.seed(ignoreEntity(id = 1, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad", replacement = "😂"))
+        val repository = createRepository()
+        val message = gifPrivMessage(source = "bad [GIF]", gifs = "4-8|gif|https://example.com/a.gif")
+
+        val filtered = assertIs<PrivMessage>(repository.applyIgnores(message))
+
+        assertEquals("😂 [GIF]", filtered.message)
+        assertEquals(
+            listOf(2..6),
+            filtered.emoteData.gifsWithPositions.map { it.position },
+        )
+    }
+
+    @Test
+    fun `every matching replacement is applied`() = runTest(testDispatcher) {
+        messageIgnoreDao.seed(
+            ignoreEntity(id = 1, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad", replacement = "b"),
+            ignoreEntity(id = 2, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "worse", replacement = "w"),
+        )
+        val repository = createRepository()
+        val message = gifPrivMessage(source = "bad worse [GIF]", gifs = "10-14|gif|https://example.com/a.gif")
+
+        val filtered = assertIs<PrivMessage>(repository.applyIgnores(message))
+
+        assertEquals("b w [GIF]", filtered.message)
+        assertEquals(
+            4..8,
+            filtered.emoteData.gifsWithPositions
+                .single()
+                .position,
+        )
+    }
+
+    @Test
+    fun `blocking entry hides a message that an earlier entry would replace`() = runTest(testDispatcher) {
+        messageIgnoreDao.seed(
+            ignoreEntity(id = 1, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad", replacement = "worse"),
+            ignoreEntity(id = 2, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad worse", replacement = null),
+        )
+        val repository = createRepository()
+
+        assertNull(repository.applyIgnores(gifPrivMessage(source = "bad worse", gifs = "")))
+    }
+
+    @Test
+    fun `whispers get every replacement and are hidden by a blocking entry`() = runTest(testDispatcher) {
+        messageIgnoreDao.seed(
+            ignoreEntity(id = 1, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "bad", replacement = "b"),
+            ignoreEntity(id = 2, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "worse", replacement = "w"),
+            ignoreEntity(id = 3, enabled = true, type = MessageIgnoreEntityType.Custom, pattern = "worst", replacement = null),
+        )
+        val repository = createRepository()
+
+        assertEquals("b w", assertIs<WhisperMessage>(repository.applyIgnores(whisper("bad worse"))).message)
+        assertNull(repository.applyIgnores(whisper("bad worst")))
+    }
+
+    private fun whisper(message: String) = WhisperMessage(
+        userId = "1".toUserId(),
+        name = "forsen".toUserName(),
+        displayName = "forsen".toDisplayName(),
+        recipientId = "2".toUserId(),
+        recipientName = "nymn".toUserName(),
+        recipientDisplayName = "nymn".toDisplayName(),
+        message = message,
+        rawEmotes = "",
+        rawBadges = "",
+    )
+
     private fun gifPrivMessage(
         source: String,
         gifs: String,
@@ -222,6 +354,10 @@ private class FakeMessageIgnoreDao : MessageIgnoreDao {
 
     override suspend fun deleteIgnore(ignore: MessageIgnoreEntity) {
         ignores.removeAll { it.id == ignore.id }
+    }
+
+    override suspend fun deleteAllIgnores() {
+        ignores.clear()
     }
 
     // Mirrors Room @Upsert with an autoGenerate primary key: id 0 inserts a new row with a generated id

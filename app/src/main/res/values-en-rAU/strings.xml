@@ -122,6 +122,7 @@
     <string name="system_message_connected">Connected</string>
     <string name="system_message_reconnected">Reconnected</string>
     <string name="system_message_channel_non_existent">This channel does not exist</string>
+    <string name="system_message_channel_join_failed">Failed to join this channel</string>
     <string name="system_message_disconnected">Disconnected</string>
     <string name="system_message_history_unavailable_detailed">Message history service unavailable (Error %1$s)</string>
     <string name="system_message_history_unavailable">Message history service unavailable</string>
@@ -253,6 +254,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Message deleted &gt;</string>
     <string name="multi_entry_header_regex">Regex</string>
+    <string name="multi_entry_invalid_regex">Invalid regex</string>
     <string name="multi_entry_add_entry">Add an entry</string>
     <string name="login_expired">Login expired! Try logging in again.</string>
     <string name="message_history_disclaimer_title">Message history disclaimer</string>
@@ -417,6 +419,7 @@ Check this guide for help: https://wiki.chatterino.com/Image%20Uploader/</string
     <string name="tts_ignore_list_add_user">Add a user</string>
     <string name="tts_ignore_list_remove_user">Remove the user</string>
     <string name="tts_ignore_list_user_hint">User</string>
+    <string name="tts_start_failed">Failed to start TTS</string>
     <string name="recent_upload_deletion_link">Deletion link:
 %1$s</string>
     <string name="recent_uploads_clear">Clear uploads</string>
@@ -599,6 +602,30 @@ Check this guide for help: https://wiki.chatterino.com/Image%20Uploader/</string
     <string name="preference_uploader_header">Media uploader</string>
     <string name="preference_uploader_configure_title">Configure uploader</string>
     <string name="preference_uploader_recent_uploads_title">Recent uploads</string>
+    <string name="preference_export_header">Export</string>
+    <string name="backup_channels_title">Channels</string>
+    <string name="backup_export">Export</string>
+    <string name="backup_import">Import</string>
+    <string name="backup_copy">Copy to clipboard</string>
+    <string name="backup_paste">Paste from clipboard</string>
+    <string name="backup_channels_description">Exports all channels including custom names. Importing adds missing channels only</string>
+    <string name="backup_settings_description">Exports all settings excluding your login</string>
+    <string name="backup_settings_uploader_note">Includes your custom uploader configuration</string>
+    <string name="import_data_confirmation">Replace your settings, channels, highlights and ignores with the imported ones? The app restarts afterwards.</string>
+    <string name="export_data_done">Settings exported</string>
+    <string name="export_data_failed">The file could not be saved</string>
+    <string name="import_data_failed">This file could not be read</string>
+    <string name="import_data_newer_version">This backup was created by a newer version of DankChat</string>
+    <string name="clipboard_no_export">The clipboard does not contain an export</string>
+    <plurals name="channels_exported">
+        <item quantity="one">Exported %1$d channel</item>
+        <item quantity="other">Exported %1$d channels</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">Added %1$d channel</item>
+        <item quantity="other">Added %1$d channels</item>
+    </plurals>
+    <string name="channels_import_none_new">All of these channels are already added</string>
     <string name="preference_tts_user_ignore_list_title">User ignore list</string>
     <string name="preference_tts_user_ignore_list_summary">List of users/accounts that will be ignored</string>
     <string name="preference_tools_header">Tools</string>
@@ -772,6 +799,12 @@ Check this guide for help: https://wiki.chatterino.com/Image%20Uploader/</string
         <item quantity="one">Live with %1$d viewer in %2$s for %3$s</item>
         <item quantity="other">Live with %1$d viewers in %2$s for %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d viewer</item>
+        <item quantity="other">%1$d viewers</item>
+    </plurals>
+    <string name="stream_info_viewers">Viewers</string>
+    <string name="stream_info_uptime">Uptime</string>
     <string name="preference_streaminfo_category_title">Show stream category</string>
     <string name="preference_streaminfo_category_summary">Also display stream category</string>
     <string name="toggle_input">Toggle input</string>

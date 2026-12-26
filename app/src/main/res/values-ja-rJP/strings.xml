@@ -117,6 +117,7 @@
     <string name="system_message_connected">接続済み</string>
     <string name="system_message_reconnected">再接続済み</string>
     <string name="system_message_channel_non_existent">このチャンネルは存在しません</string>
+    <string name="system_message_channel_join_failed">このチャンネルに参加できませんでした</string>
     <string name="system_message_disconnected">切断されました</string>
     <string name="system_message_history_unavailable_detailed">メッセージ履歴が利用できません（エラー %1$s）</string>
     <string name="system_message_history_unavailable">メッセージ履歴が利用できません</string>
@@ -246,6 +247,7 @@
     </plurals>
     <string name="timed_out_message">&lt; メッセージが削除されました &gt;</string>
     <string name="multi_entry_header_regex">正規表現</string>
+    <string name="multi_entry_invalid_regex">無効な正規表現</string>
     <string name="multi_entry_add_entry">エントリを追加</string>
     <string name="login_expired">ログインの有効期限が切れました！ もう一度ログインしてください。</string>
     <string name="message_history_disclaimer_title">メッセージ履歴の免責事項</string>
@@ -408,6 +410,7 @@
     <string name="tts_ignore_list_add_user">ユーザーを追加</string>
     <string name="tts_ignore_list_remove_user">ユーザーを削除</string>
     <string name="tts_ignore_list_user_hint">ユーザー</string>
+    <string name="tts_start_failed">TTSを開始できませんでした</string>
     <string name="recent_upload_deletion_link">削除リンク:\n%1$s</string>
     <string name="recent_uploads_clear">アップロードをクリア</string>
     <string name="host">ホスト</string>
@@ -601,6 +604,28 @@
     <string name="preference_uploader_header">メディアアップローダー</string>
     <string name="preference_uploader_configure_title">アップローダーを設定</string>
     <string name="preference_uploader_recent_uploads_title">最近のアップロード</string>
+    <string name="preference_export_header">エクスポート</string>
+    <string name="backup_channels_title">チャンネル</string>
+    <string name="backup_export">エクスポート</string>
+    <string name="backup_import">インポート</string>
+    <string name="backup_copy">クリップボードにコピー</string>
+    <string name="backup_paste">クリップボードから貼り付け</string>
+    <string name="backup_channels_description">すべてのチャンネルをカスタム名を含めてエクスポートします。インポートでは不足しているチャンネルだけが追加されます</string>
+    <string name="backup_settings_description">ログイン情報を除くすべての設定をエクスポートします</string>
+    <string name="backup_settings_uploader_note">カスタムアップローダーの設定が含まれます</string>
+    <string name="import_data_confirmation">現在の設定、チャンネル、ハイライト、無視をインポートした内容で置き換えますか？その後アプリが再起動します。</string>
+    <string name="export_data_done">設定をエクスポートしました</string>
+    <string name="export_data_failed">ファイルを保存できませんでした</string>
+    <string name="import_data_failed">このファイルを読み込めませんでした</string>
+    <string name="import_data_newer_version">このバックアップは新しいバージョンのDankChatで作成されました</string>
+    <string name="clipboard_no_export">クリップボードにエクスポートデータがありません</string>
+    <plurals name="channels_exported">
+        <item quantity="other">%1$d件のチャンネルをエクスポートしました</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="other">%1$d件のチャンネルを追加しました</item>
+    </plurals>
+    <string name="channels_import_none_new">これらのチャンネルはすべて追加済みです</string>
     <string name="preference_tts_user_ignore_list_title">ユーザー無視リスト</string>
     <string name="preference_tts_user_ignore_list_summary">無視されるユーザーやアカウントのリスト</string>
     <string name="preference_tools_header">ツール</string>
@@ -635,8 +660,6 @@
     <string name="preference_stream_extensions_summary">ストリームプレイヤーに拡張機能のオーバーレイを表示</string>
     <string name="preference_keep_stream_while_typing_title">入力中もストリームを表示し続ける</string>
     <string name="preference_keep_stream_while_typing_summary">キーボードやエモートメニューでチャットの領域が狭くなっても、縦画面でストリームを表示します</string>
-    <string name="preference_retain_webview_title">ストリームのリロードを防止</string>
-    <string name="preference_retain_webview_summary">オリエンテーションの変更またはDankChatの再開後に、実験的にストリームのリロード防止を有効にします。</string>
     <string name="preference_show_changelogs">更新後に更新履歴を表示</string>
     <string name="preference_whats_new_header">新着情報</string>
     <string name="preference_custom_login_title">カスタムログイン</string>
@@ -828,6 +851,11 @@
     <plurals name="viewers_and_uptime_with_cateogry" comment="Live with 1 viewer in Just Chatting for 1h 1m&#13;&#10;Live with 10 viewers in Just Chatting for 1h 1m">
         <item quantity="other">%2$sで%1$d人の視聴者と%3$s配信中</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="other">視聴者%1$d人</item>
+    </plurals>
+    <string name="stream_info_viewers">視聴者</string>
+    <string name="stream_info_uptime">配信時間</string>
     <string name="preference_streaminfo_category_title">配信カテゴリを表示</string>
     <string name="preference_streaminfo_category_summary">配信カテゴリも表示する</string>
     <string name="badge_broadcaster">配信者</string>

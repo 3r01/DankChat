@@ -35,7 +35,6 @@ import com.flxrs.dankchat.data.twitch.message.PrivMessage
 import com.flxrs.dankchat.data.twitch.message.SystemMessageType
 import com.flxrs.dankchat.data.twitch.message.UserNoticeMessage
 import com.flxrs.dankchat.data.twitch.message.WhisperMessage
-import com.flxrs.dankchat.data.twitch.message.hasMention
 import com.flxrs.dankchat.data.twitch.message.toDebugChatItem
 import com.flxrs.dankchat.data.twitch.pubsub.PubSubMessage
 import com.flxrs.dankchat.di.DispatchersProvider
@@ -97,6 +96,7 @@ class ChatEventProcessor(
     private val rewardMatcher = RewardMatcher()
     private val knownAutomodHeldIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val joinRetries = ConcurrentHashMap<UserName, Int>()
+    private val channelsAwaitingRejoinHistory: MutableSet<UserName> = ConcurrentHashMap.newKeySet()
 
     init {
         scope.launch { collectReadConnectionEvents() }
@@ -136,15 +136,23 @@ class ChatEventProcessor(
         }
     }
 
-    fun removeLastMessages(channel: UserName) {
+    fun removeChannel(channel: UserName) {
         _lastMessages.update { it.removing(channel) }
         lastSentMessages.remove(channel)
+        joinRetries.remove(channel)
+        channelsAwaitingRejoinHistory.remove(channel)
     }
 
     fun clearUserData() {
         _lastMessages.value = persistentMapOf()
         lastSentMessages.clear()
         _lastReceivedWhisperUser.value = null
+    }
+
+    // History is loaded once the join completes, loading it earlier misses the messages sent in between
+    fun rejoinChannelWithHistory(channel: UserName) {
+        channelsAwaitingRejoinHistory += channel
+        chatConnector.joinIrcChannel(channel)
     }
 
     suspend fun loadRecentMessages(
@@ -405,8 +413,16 @@ class ChatEventProcessor(
     private suspend fun onWriterMessage(message: IrcMessage) {
         when (message.command) {
             "USERSTATE" -> userStateRepository.handleUserState(message)
+
             "GLOBALUSERSTATE" -> userStateRepository.handleGlobalUserState(message)
-            "NOTICE" -> handleMessage(message)
+
+            "NOTICE" -> {
+                // Notices that target no single channel arrive on both connections, the read connection shows them
+                val isGlobal = message.channelParam()?.let { usersRepository.isGlobalChannel(it) } == true
+                if (!isGlobal) {
+                    handleMessage(message)
+                }
+            }
         }
     }
 
@@ -434,10 +450,17 @@ class ChatEventProcessor(
                 isAnonymous -> ConnectionState.CONNECTED_NOT_LOGGED_IN
                 else -> ConnectionState.CONNECTED
             }
+        val awaitsRejoinHistory = channelsAwaitingRejoinHistory.remove(channel)
         val previous = chatConnector.setConnectionState(channel, state)
         val resumedFromRemotePush = chatConnector.completeRemotePushTransition(channel)
-        if (previous != state && !resumedFromRemotePush) {
-            postSystemMessageAndReconnect(state.toSystemMessageType(), setOf(channel))
+        val reconnectedChannels =
+            when {
+                previous != state && !resumedFromRemotePush -> postSystemMessageAndReconnect(state.toSystemMessageType(), setOf(channel))
+                else -> emptySet()
+            }
+        // A channel that also reconnected in the meantime gets its history from the reconnect
+        if (awaitsRejoinHistory && channel !in reconnectedChannels) {
+            scope.launch { loadRecentMessages(channel, isReconnect = true) }
         }
     }
 
@@ -482,10 +505,7 @@ class ChatEventProcessor(
 
         val userForSuggestion = message.name.valueOrDisplayName(message.displayName).toDisplayName()
         usersRepository.updateGlobalUser(message.name.lowercase(), userForSuggestion)
-        val color = message.color
-        if (color != null) {
-            usersRepository.cacheUserColor(message.name, color)
-        }
+        usersRepository.cacheUserColor(message.name, message.userId, message.color)
 
         val item = ChatItem(message, isMentionTab = true)
         _lastReceivedWhisperUser.value = message.name
@@ -528,11 +548,7 @@ class ChatEventProcessor(
             val msgId = ircMessage.tags["msg-id"]
             val channel = ircMessage.channelParam()
             if (channel != null) {
-                when (val sendWaitNotice = parseSendWaitNotice(msgId, ircMessage.params.getOrNull(1).orEmpty())) {
-                    is SendWaitNotice.SlowMode -> sendWaitRepository.startSlowMode(channel, sendWaitNotice.durationSeconds)
-                    is SendWaitNotice.Timeout -> sendWaitRepository.startTimeout(channel, sendWaitNotice.durationSeconds)
-                    null -> Unit
-                }
+                sendWaitRepository.onMessageRejected(channel, msgId, ircMessage.params.getOrNull(1).orEmpty())
             }
             if (msgId in NoticeMessage.ROOM_STATE_CHANGE_MSG_IDS && channel != null && chatConnector.connectedAndHasModerateTopic(channel)) {
                 return
@@ -593,11 +609,7 @@ class ChatEventProcessor(
         chatMessageRepository.addMessages(channel, items)
         chatNotificationRepository.emitMessages(items)
 
-        val mentions =
-            items
-                .filter { it.message.highlights.hasMention() }
-                .toMentionTabItems()
-
+        val mentions = items.toMentionTabItems()
         if (mentions.isNotEmpty()) {
             chatNotificationRepository.addMentions(mentions)
         }
@@ -662,10 +674,7 @@ class ChatEventProcessor(
             return
         }
 
-        val color = message.color
-        if (color != null) {
-            usersRepository.cacheUserColor(message.name, color)
-        }
+        usersRepository.cacheUserColor(message.name, message.userId, message.color)
 
         if (message.name == authDataStore.userName) {
             val userState = userStateRepository.userState.value
@@ -712,6 +721,7 @@ class ChatEventProcessor(
 
                 else -> {
                     logger.info { "Join of #${event.channel} timed out, but the channel exists, giving up after $MAX_JOIN_RETRIES retries" }
+                    chatMessageRepository.addSystemMessage(event.channel, SystemMessageType.ChannelJoinFailed)
                 }
             }
             return@launch
@@ -725,7 +735,7 @@ class ChatEventProcessor(
             chatChannelProvider.channels.value
                 .orEmpty()
                 .toSet(),
-    ) {
+    ): Set<UserName> {
         val reconnectedChannels = chatMessageRepository.addSystemMessageToChannels(type, channels)
         reconnectedChannels.forEach { channel ->
             scope.launch {
@@ -734,6 +744,7 @@ class ChatEventProcessor(
                 }
             }
         }
+        return reconnectedChannels
     }
 
     private fun ConnectionState.toSystemMessageType(): SystemMessageType = when (this) {

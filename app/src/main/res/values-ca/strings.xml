@@ -127,6 +127,7 @@
     <string name="system_message_connected">Connectat</string>
     <string name="system_message_reconnected">Reconnectat</string>
     <string name="system_message_channel_non_existent">Aquest canal no existeix</string>
+    <string name="system_message_channel_join_failed">No s\'ha pogut unir a aquest canal</string>
     <string name="system_message_disconnected">Desconnectat</string>
     <string name="system_message_history_unavailable_detailed">Servei d\'historial de missatges no disponible (Error %1$s)</string>
     <string name="system_message_history_unavailable">Servei d\'historial de missatges no disponible</string>
@@ -260,6 +261,7 @@
     </plurals>
     <string name="timed_out_message">&lt; Missatge eliminat &gt;</string>
     <string name="multi_entry_header_regex">Regex</string>
+    <string name="multi_entry_invalid_regex">Regex no vàlida</string>
     <string name="multi_entry_add_entry">Afegeix una entrada</string>
     <string name="login_expired">L\'inici de sessió ha expirat! Intenta iniciar sessió de nou</string>
     <string name="message_history_disclaimer_title">Exempció de responsabilitat de l\'historial de missatges</string>
@@ -424,6 +426,7 @@ Mira aquesta guia per a més ajuda: https://wiki.chatterino.com/Image%20Uploader
     <string name="tts_ignore_list_add_user">Afegir un usuari</string>
     <string name="tts_ignore_list_remove_user">Eliminar l\'usuari</string>
     <string name="tts_ignore_list_user_hint">Usuari</string>
+    <string name="tts_start_failed">No s\'ha pogut iniciar el TTS</string>
     <string name="recent_upload_deletion_link">Enllaç per eliminar:
 %1$s</string>
     <string name="recent_uploads_clear">Esborrar pujades</string>
@@ -616,6 +619,32 @@ Mira aquesta guia per a més ajuda: https://wiki.chatterino.com/Image%20Uploader
     <string name="preference_uploader_header">Pujador de media</string>
     <string name="preference_uploader_configure_title">Configurar pujador</string>
     <string name="preference_uploader_recent_uploads_title">Pujades recents</string>
+    <string name="preference_export_header">Exportar</string>
+    <string name="backup_channels_title">Canals</string>
+    <string name="backup_export">Exportar</string>
+    <string name="backup_import">Importar</string>
+    <string name="backup_copy">Copia al porta-retalls</string>
+    <string name="backup_paste">Enganxa des del porta-retalls</string>
+    <string name="backup_channels_description">Exporta tots els canals amb els noms personalitzats. En importar, només s\'afegeixen els canals que falten</string>
+    <string name="backup_settings_description">Exporta tota la configuració excepte el teu inici de sessió</string>
+    <string name="backup_settings_uploader_note">Inclou la teva configuració personalitzada del pujador</string>
+    <string name="import_data_confirmation">Vols substituir la teva configuració, canals, missatges destacats i ignorats pels importats? L\'aplicació es reiniciarà després.</string>
+    <string name="export_data_done">Configuració exportada</string>
+    <string name="export_data_failed">No s\'ha pogut desar el fitxer</string>
+    <string name="import_data_failed">No s\'ha pogut llegir aquest fitxer</string>
+    <string name="import_data_newer_version">Aquesta còpia de seguretat s\'ha creat amb una versió més recent de DankChat</string>
+    <string name="clipboard_no_export">El porta-retalls no conté cap exportació</string>
+    <plurals name="channels_exported">
+        <item quantity="one">S\'ha exportat %1$d canal</item>
+        <item quantity="many">S\'han exportat %1$d canals</item>
+        <item quantity="other">S\'han exportat %1$d canals</item>
+    </plurals>
+    <plurals name="channels_imported">
+        <item quantity="one">S\'ha afegit %1$d canal</item>
+        <item quantity="many">S\'han afegit %1$d canals</item>
+        <item quantity="other">S\'han afegit %1$d canals</item>
+    </plurals>
+    <string name="channels_import_none_new">Tots aquests canals ja estan afegits</string>
     <string name="preference_tts_user_ignore_list_title">Llista d\'usuaris ignorats</string>
     <string name="preference_tts_user_ignore_list_summary">Llista d\'usuaris/comptes que seran ignorats</string>
     <string name="preference_tools_header">Eines</string>
@@ -648,7 +677,6 @@ Mira aquesta guia per a més ajuda: https://wiki.chatterino.com/Image%20Uploader
     <string name="preference_stream_extensions_summary">Mostra les superposicions d\'extensions al reproductor de l\'stream</string>
     <string name="preference_keep_stream_while_typing_title">Mantenir l\'stream visible mentre escrius</string>
     <string name="preference_keep_stream_while_typing_summary">Mostra l\'stream en vertical encara que el teclat o el menú d\'emotes deixin poc espai per al xat</string>
-    <string name="preference_retain_webview_summary">Permet la prevenció experimental de les recàrregues de l\'emissió després del canvi d\'orientació o tornant a obrir DankChat.</string>
     <string name="preference_show_changelogs">Mostra els canvis després d\'actualitzar</string>
     <string name="preference_whats_new_header">Novetats</string>
     <string name="preference_custom_login_title">Inici de sessió personalitzat</string>
@@ -839,6 +867,13 @@ Mira aquesta guia per a més ajuda: https://wiki.chatterino.com/Image%20Uploader
         <item quantity="many">En directe amb %1$d d\'espectadors a %2$s durant %3$s</item>
         <item quantity="other">En directe amb %1$d espectadors a %2$s durant %3$s</item>
     </plurals>
+    <plurals name="stream_viewer_count">
+        <item quantity="one">%1$d espectador</item>
+        <item quantity="many">%1$d d\'espectadors</item>
+        <item quantity="other">%1$d espectadors</item>
+    </plurals>
+    <string name="stream_info_viewers">Espectadors</string>
+    <string name="stream_info_uptime">Temps en directe</string>
     <string name="preference_streaminfo_category_title">Mostra la categoria de l\'emissió</string>
     <string name="preference_streaminfo_category_summary">Mostra també la categoria de l\'emissió</string>
     <string name="toggle_input">Commuta l\'entrada</string>

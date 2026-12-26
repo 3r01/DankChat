@@ -1,6 +1,7 @@
 package com.flxrs.dankchat.di
 
 import com.flxrs.dankchat.BuildConfig
+import com.flxrs.dankchat.data.api.SKIP_HTTP_LOGGING
 import com.flxrs.dankchat.data.api.auth.AuthApi
 import com.flxrs.dankchat.data.api.badges.BadgesApi
 import com.flxrs.dankchat.data.api.bttv.BTTVApi
@@ -16,10 +17,10 @@ import com.flxrs.dankchat.data.auth.StartupValidationHolder
 import com.flxrs.dankchat.preferences.developer.DeveloperSettingsDataStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
-import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
@@ -29,6 +30,7 @@ import io.ktor.client.plugins.observer.ResponseObserver
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -42,6 +44,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 const val UPLOAD_OKHTTP_CLIENT = "UploadOkHttpClient"
+const val CHAT_HTTP_CLIENT = "ChatHttpClient"
+
+// Channel loads send several requests per channel to the same host at once
+private const val API_MAX_REQUESTS_PER_HOST = 16
+private const val CHAT_CLIENT_PARALLELISM = 8
 
 private val okhttpLogger = KotlinLogging.logger("OkHttp")
 
@@ -79,10 +86,28 @@ class NetworkModule {
     }
 
     @Single
-    fun provideKtorClient(json: Json): HttpClient {
+    fun provideKtorClient(
+        json: Json,
+        dispatchersProvider: DispatchersProvider,
+    ): HttpClient = createKtorClient(json, dispatchersProvider.io)
+
+    // Response bodies block a thread of the engine dispatcher until they are complete. With its own threads
+    // and request queue, sending a message never waits for downloads or channel loads
+    @Single
+    @Named(CHAT_HTTP_CLIENT)
+    fun provideChatKtorClient(
+        json: Json,
+        dispatchersProvider: DispatchersProvider,
+    ): HttpClient = createKtorClient(json, dispatchersProvider.io.limitedParallelism(CHAT_CLIENT_PARALLELISM))
+
+    private fun createKtorClient(
+        json: Json,
+        engineDispatcher: CoroutineDispatcher,
+    ): HttpClient {
         val httpLogger = KotlinLogging.logger("HttpClient")
         return HttpClient(OkHttp) {
             engine {
+                dispatcher = engineDispatcher
                 config {
                     dispatcher(createSafeOkHttpDispatcher())
                 }
@@ -96,8 +121,8 @@ class NetworkModule {
                             httpLogger.trace { message }
                         }
                     }
+                filter { request -> !request.attributes.contains(SKIP_HTTP_LOGGING) }
             }
-            install(HttpCache)
             install(UserAgent) {
                 agent = "dankchat/${BuildConfig.VERSION_NAME}"
             }
@@ -153,11 +178,12 @@ class NetworkModule {
     @Single
     fun provideHelixApi(
         ktorClient: HttpClient,
+        @Named(CHAT_HTTP_CLIENT) chatKtorClient: HttpClient,
         authDataStore: AuthDataStore,
         helixApiStats: HelixApiStats,
         startupValidationHolder: StartupValidationHolder,
-    ) = HelixApi(
-        ktorClient.config {
+    ): HelixApi {
+        val helixConfig: HttpClientConfig<*>.() -> Unit = {
             defaultRequest {
                 url(HELIX_BASE_URL)
                 header("Client-ID", authDataStore.clientId)
@@ -167,10 +193,14 @@ class NetworkModule {
                     helixApiStats.recordResponse(response.status.value)
                 }
             }
-        },
-        authDataStore,
-        startupValidationHolder,
-    )
+        }
+        return HelixApi(
+            ktorClient.config(helixConfig),
+            chatKtorClient.config(helixConfig),
+            authDataStore,
+            startupValidationHolder,
+        )
+    }
 
     @Single
     fun provideBadgesApi(ktorClient: HttpClient) = BadgesApi(
@@ -236,5 +266,5 @@ private fun createSafeOkHttpDispatcher(): Dispatcher {
             }
         }
     }
-    return Dispatcher(executor)
+    return Dispatcher(executor).apply { maxRequestsPerHost = API_MAX_REQUESTS_PER_HOST }
 }

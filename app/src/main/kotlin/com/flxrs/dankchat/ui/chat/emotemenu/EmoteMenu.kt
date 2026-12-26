@@ -59,13 +59,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import coil3.compose.LocalPlatformContext
 import com.flxrs.dankchat.R
 import com.flxrs.dankchat.data.repo.emote.GifPickerLibrary
 import com.flxrs.dankchat.data.twitch.emote.GenericEmote
 import com.flxrs.dankchat.preferences.components.DankBackground
+import com.flxrs.dankchat.ui.chat.emote.EmoteImage
 import com.flxrs.dankchat.ui.chat.emote.EmoteInfoViewModel
-import com.flxrs.dankchat.ui.chat.emote.emoteImageModel
 import com.flxrs.dankchat.ui.chat.emote.toEmoteSheetData
 import com.flxrs.dankchat.ui.main.sheet.EmoteMenuViewModel
 import com.flxrs.dankchat.utils.compose.EqualWidthScrollableTabRow
@@ -75,7 +74,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmoteMenu(
-    onEmoteClick: (String, String) -> Unit,
+    onEmoteClick: (GenericEmote) -> Unit,
     allowGifs: Boolean,
     onMenuInputFocusChange: (Boolean) -> Unit,
     onGifPickerVisibleChange: (Boolean) -> Unit,
@@ -416,12 +415,10 @@ private fun EmoteGridPage(
     animateEmotes: Boolean,
     subsGridState: LazyGridState,
     navBarBottomDp: Dp,
-    onEmoteClick: (code: String, id: String) -> Unit,
+    onEmoteClick: (GenericEmote) -> Unit,
     onEmoteLongClick: (GenericEmote) -> Unit,
 ) {
     val items = tab.items
-    val context = LocalPlatformContext.current
-
     if (tab.type == EmoteMenuTab.RECENT && items.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             DankBackground(visible = true)
@@ -448,7 +445,7 @@ private fun EmoteGridPage(
         ) {
             items(
                 count = items.size,
-                // Sections are unique by title and emote ids are deduplicated per section, so keys
+                // Sections are unique by title and emotes are deduplicated by id within a title, so keys
                 // stay stable across list shifts and items can be reused
                 key = { index ->
                     when (val item = items[index]) {
@@ -483,17 +480,16 @@ private fun EmoteGridPage(
                     }
 
                     is EmoteItem.Emote -> {
-                        val model = remember(item.emote.url, animateEmotes) { emoteImageModel(context, item.emote.url, animateEmotes) }
-                        AsyncImage(
-                            model = model,
-                            contentDescription = item.emote.code,
+                        EmoteImage(
+                            emote = item.emote,
+                            animate = animateEmotes,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .pointerInput(item.emote) {
                                         detectTapGestures(
-                                            onTap = { onEmoteClick(item.emote.code, item.emote.id) },
+                                            onTap = { onEmoteClick(item.emote) },
                                             onLongPress = { onEmoteLongClick(item.emote) },
                                         )
                                     },

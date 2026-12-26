@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.flxrs.dankchat.R
@@ -23,6 +24,7 @@ import com.flxrs.dankchat.data.repo.emote.EmoteUsageRepository
 import com.flxrs.dankchat.data.repo.stream.StreamDataRepository
 import com.flxrs.dankchat.data.twitch.chat.ConnectionState
 import com.flxrs.dankchat.data.twitch.command.TwitchCommand
+import com.flxrs.dankchat.data.twitch.emote.GenericEmote
 import com.flxrs.dankchat.data.twitch.message.RoomState
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.preferences.DankChatPreferenceStore
@@ -39,7 +41,6 @@ import com.flxrs.dankchat.ui.main.InputState
 import com.flxrs.dankchat.ui.main.RepeatedSendData
 import com.flxrs.dankchat.ui.main.sheet.FullScreenSheetState
 import com.flxrs.dankchat.utils.TextResource
-import com.flxrs.dankchat.utils.extensions.combine
 import com.flxrs.dankchat.utils.extensions.runCatchingCancellable
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.collections.immutable.ImmutableList
@@ -50,7 +51,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -87,23 +87,21 @@ class ChatInputViewModel(
     streamsSettingsDataStore: StreamsSettingsDataStore,
     streamDataRepository: StreamDataRepository,
     dispatchersProvider: DispatchersProvider,
+    savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-    val textFieldState = TextFieldState()
+    val textFieldState = TextFieldState(initialText = savedStateHandle.get<String>(DRAFT_KEY).orEmpty())
 
-    private val _isReplying = MutableStateFlow(false)
-    private val _replyMessageId = MutableStateFlow<String?>(null)
-    private val _replyName = MutableStateFlow<UserName?>(null)
-    private val _replyMessage = MutableStateFlow<String?>(null)
+    private val inputMode = MutableStateFlow<InputMode>(InputMode.Default)
     private val repeatedSend = MutableStateFlow(RepeatedSendData(enabled = false, message = ""))
     private val fullScreenSheetState = MutableStateFlow<FullScreenSheetState>(FullScreenSheetState.Closed)
     private val mentionSheetTab = MutableStateFlow(0)
     private val _isEmoteMenuOpen = MutableStateFlow(false)
 
-    private val _whisperTarget = MutableStateFlow<UserName?>(null)
     private var lastWhisperText: String? = null
-    val whisperTarget: StateFlow<UserName?> = _whisperTarget.asStateFlow()
-
-    private val _isAnnouncing = MutableStateFlow(false)
+    val whisperTarget: StateFlow<UserName?> =
+        inputMode
+            .map { (it as? InputMode.Whisper)?.target }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val codePointCount =
         snapshotFlow {
@@ -142,7 +140,8 @@ class ChatInputViewModel(
             appearanceSettingsDataStore.settings.map { it.showCharacterCounter }.distinctUntilChanged(),
         ) { codePoints, showCharacterCounter ->
             when {
-                showCharacterCounter -> CharacterCounterState.Visible(
+                // Shown near the limit regardless of the setting, since sending is blocked past it
+                showCharacterCounter || codePoints > MESSAGE_CODE_POINT_WARNING -> CharacterCounterState.Visible(
                     text = "$codePoints/$MESSAGE_CODE_POINT_LIMIT",
                     isOverLimit = codePoints > MESSAGE_CODE_POINT_LIMIT,
                 )
@@ -183,7 +182,7 @@ class ChatInputViewModel(
             val data = streamData.find { it.channel == activeChannel }
             when {
                 data == null || !streamInfoEnabled -> null
-                else -> StreamInfoText(full = data.formattedData, compact = data.formattedDataCompact)
+                else -> StreamInfoText(full = data.formattedData, short = data.formattedDataShort, compact = data.compactData)
             }
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -208,8 +207,12 @@ class ChatInputViewModel(
         viewModelScope.launch {
             chatChannelProvider.activeChannel.collect {
                 repeatedSend.update { data -> data.copy(enabled = false) }
-                setReplying(false)
-                _isAnnouncing.value = false
+                inputMode.update { mode ->
+                    when (mode) {
+                        is InputMode.Reply, InputMode.Announce -> InputMode.Default
+                        else -> mode
+                    }
+                }
             }
         }
 
@@ -223,17 +226,38 @@ class ChatInputViewModel(
             }
         }
 
-        // Clear whisper target when sheet closes or tab switches away from whispers
         viewModelScope.launch {
             combine(fullScreenSheetState, mentionSheetTab) { sheetState, tab ->
                 sheetState to tab
             }.collect { (sheetState, tab) ->
-                val isWhisperTab = (sheetState is FullScreenSheetState.Mention || sheetState is FullScreenSheetState.Whisper) && tab == 1
-                if (!isWhisperTab && _whisperTarget.value != null) {
-                    _whisperTarget.value = null
-                    textFieldState.clearText()
+                val isMentionSheet = sheetState is FullScreenSheetState.Mention || sheetState is FullScreenSheetState.Whisper
+                val isWhisperTab = isMentionSheet && tab == 1
+                // The history sheet hides the input, an open emote menu would stay on top of it
+                if (sheetState is FullScreenSheetState.History) {
+                    _isEmoteMenuOpen.value = false
+                }
+
+                val mode = inputMode.value
+                when {
+                    // A whisper target only lasts while the whispers tab is shown
+                    mode is InputMode.Whisper && !isWhisperTab -> {
+                        inputMode.value = InputMode.Default
+                        textFieldState.clearText()
+                    }
+
+                    // Sheets with an input send to their own target, an announcement armed in the channel must not go there
+                    mode is InputMode.Announce && (isMentionSheet || sheetState is FullScreenSheetState.Replies) -> {
+                        inputMode.value = InputMode.Default
+                    }
                 }
             }
+        }
+
+        // The draft comes back after the process was recreated. A whisper text is left out, it would return in the channel input
+        viewModelScope.launch {
+            combine(textFlow, inputMode) { text, mode ->
+                text.takeIf { mode !is InputMode.Whisper && it.length <= MAX_SAVED_DRAFT_LENGTH }.orEmpty()
+            }.collect { savedStateHandle[DRAFT_KEY] = it }
         }
 
         viewModelScope.launch {
@@ -241,8 +265,12 @@ class ChatInputViewModel(
                 if (it.enabled && it.message.isNotBlank()) {
                     while (isActive) {
                         val activeChannel = chatChannelProvider.activeChannel.value ?: break
+                        // Without a connection every further message would only fail
+                        if (chatConnector.getConnectionState(activeChannel).value != ConnectionState.CONNECTED) {
+                            break
+                        }
                         val delay = userStateRepository.getSendDelay(activeChannel)
-                        trySendMessageOrCommand(it.message, skipSuspendingCommands = true)
+                        trySendMessageOrCommand(it.message, skipSuspendingCommands = true, isRepeated = true)
                         delay(delay)
                     }
                 }
@@ -268,7 +296,7 @@ class ChatInputViewModel(
 
         val baseFlow =
             combine(
-                textFlow.map { it.isNotBlank() }.distinctUntilChanged(),
+                textFlow.map { InputTextState(hasText = it.isNotBlank(), isOverLimit = it.isOverMessageLimit()) }.distinctUntilChanged(),
                 chatChannelProvider.activeChannel,
                 chatChannelProvider.activeChannel.flatMapLatest { channel ->
                     if (channel == null) {
@@ -288,30 +316,18 @@ class ChatInputViewModel(
                     )
                 },
                 preferenceStore.isLoggedInFlow,
-            ) { hasText, activeChannel, connectionState, inputSettings, isLoggedIn ->
-                UiDependencies(hasText, activeChannel, connectionState, isLoggedIn, inputSettings)
-            }
-
-        val replyStateFlow =
-            combine(
-                _isReplying,
-                _replyName,
-                _replyMessageId,
-                _replyMessage,
-            ) { isReplying, replyName, replyMessageId, replyMessage ->
-                ReplyState(isReplying, replyName, replyMessageId, replyMessage)
+            ) { textState, activeChannel, connectionState, inputSettings, isLoggedIn ->
+                UiDependencies(textState, activeChannel, connectionState, isLoggedIn, inputSettings)
             }
 
         val inputOverlayFlow =
             combine(
                 externalSheetState,
                 externalMentionTab,
-                replyStateFlow,
+                inputMode,
                 _isEmoteMenuOpen,
-                _whisperTarget,
-                _isAnnouncing,
-            ) { sheetState, tab, replyState, isEmoteMenuOpen, whisperTarget, isAnnouncing ->
-                InputOverlayState(sheetState, tab, replyState.isReplying, replyState.replyName, replyState.replyMessageId, replyState.replyMessage, isEmoteMenuOpen, whisperTarget, isAnnouncing)
+            ) { sheetState, tab, mode, isEmoteMenuOpen ->
+                InputOverlayState(sheetState, tab, mode, isEmoteMenuOpen)
             }
 
         return combine(
@@ -326,16 +342,19 @@ class ChatInputViewModel(
             val isMentionsTabActive = (overlayState.sheetState is FullScreenSheetState.Mention || overlayState.sheetState is FullScreenSheetState.Whisper) && overlayState.tab == 0
             val isWhisperTabActive = (overlayState.sheetState is FullScreenSheetState.Mention || overlayState.sheetState is FullScreenSheetState.Whisper) && overlayState.tab == 1
             val isInReplyThread = overlayState.sheetState is FullScreenSheetState.Replies
-            val effectiveIsReplying = overlayState.isReplying || isInReplyThread
+            val mode = overlayState.mode
+            // The whisper target applies on the whispers tab only, everywhere else the input sends to the channel
+            val whisperTarget = (mode as? InputMode.Whisper)?.target?.takeIf { isWhisperTabActive }
+            val reply = mode as? InputMode.Reply
             val canTypeInConnectionState = deps.connectionState == ConnectionState.CONNECTED || !deps.inputSettings.autoDisableInput
 
             val inputState =
                 when (deps.connectionState) {
                     ConnectionState.CONNECTED -> {
                         when {
-                            isWhisperTabActive && overlayState.whisperTarget != null -> InputState.Whispering
-                            effectiveIsReplying -> InputState.Replying
-                            overlayState.isAnnouncing -> InputState.Announcing
+                            whisperTarget != null -> InputState.Whispering
+                            reply != null || isInReplyThread -> InputState.Replying
+                            mode is InputMode.Announce -> InputState.Announcing
                             else -> InputState.Default
                         }
                     }
@@ -352,19 +371,19 @@ class ChatInputViewModel(
             val enabled =
                 when {
                     isMentionsTabActive -> false
-                    isWhisperTabActive -> deps.isLoggedIn && canTypeInConnectionState && overlayState.whisperTarget != null
+                    isWhisperTabActive -> deps.isLoggedIn && canTypeInConnectionState && whisperTarget != null
                     else -> deps.isLoggedIn && canTypeInConnectionState
                 }
 
-            val canSend = deps.hasText && deps.activeChannel != null && deps.connectionState == ConnectionState.CONNECTED && deps.isLoggedIn && enabled
+            // Twitch silently drops chat messages over the limit, whispers accept longer ones
+            val isWithinLimit = !deps.textState.isOverLimit || isWhisperTabActive
+            val canSend = deps.textState.hasText && isWithinLimit && deps.activeChannel != null && deps.connectionState == ConnectionState.CONNECTED && deps.isLoggedIn && enabled
 
-            val effectiveReplyName = overlayState.replyName ?: (overlayState.sheetState as? FullScreenSheetState.Replies)?.replyName
-            val effectiveReplyMessage = overlayState.replyMessage.orEmpty()
             val overlay =
                 when {
-                    overlayState.isReplying && !isInReplyThread && effectiveReplyName != null -> InputOverlay.Reply(effectiveReplyName, effectiveReplyMessage)
-                    isWhisperTabActive && overlayState.whisperTarget != null -> InputOverlay.Whisper(overlayState.whisperTarget)
-                    overlayState.isAnnouncing -> InputOverlay.Announce
+                    whisperTarget != null -> InputOverlay.Whisper(whisperTarget)
+                    reply != null && !isInReplyThread -> InputOverlay.Reply(reply.name, reply.message)
+                    mode is InputMode.Announce -> InputOverlay.Announce
                     else -> InputOverlay.None
                 }
 
@@ -381,7 +400,7 @@ class ChatInputViewModel(
                 isLoggedIn = deps.isLoggedIn,
                 inputState = inputState,
                 overlay = overlay,
-                replyMessageId = overlayState.replyMessageId ?: (overlayState.sheetState as? FullScreenSheetState.Replies)?.replyMessageId,
+                replyMessageId = reply?.messageId ?: (overlayState.sheetState as? FullScreenSheetState.Replies)?.replyMessageId,
                 isEmoteMenuOpen = overlayState.isEmoteMenuOpen,
                 helperText = helperText,
                 isWhisperTabActive = isWhisperTabActive,
@@ -397,18 +416,21 @@ class ChatInputViewModel(
 
     fun sendMessage() {
         val text = textFieldState.text.toString()
+        val mode = inputMode.value
+        // Keeps the text in the input instead of losing it to a message Twitch drops
+        if (mode !is InputMode.Whisper && text.isOverMessageLimit()) {
+            return
+        }
         if (text.isNotBlank()) {
-            val whisperTarget = _whisperTarget.value
-            val isAnnouncing = _isAnnouncing.value
             val messageToSend =
-                when {
-                    whisperTarget != null -> "/w ${whisperTarget.value} $text"
-                    isAnnouncing -> "/announce $text"
-                    else -> text
+                when (mode) {
+                    is InputMode.Whisper -> "/w ${mode.target.value} $text"
+                    InputMode.Announce -> "/announce $text"
+                    is InputMode.Reply, InputMode.Default -> text
                 }
-            lastWhisperText = if (whisperTarget != null) text else null
-            if (isAnnouncing) {
-                _isAnnouncing.value = false
+            lastWhisperText = if (mode is InputMode.Whisper) text else null
+            if (mode is InputMode.Announce) {
+                inputMode.value = InputMode.Default
             }
             trackEmoteUsagesInMessage(text)
             trySendMessageOrCommand(messageToSend)
@@ -418,23 +440,23 @@ class ChatInputViewModel(
 
     private fun trackEmoteUsagesInMessage(message: String) {
         val channel = chatChannelProvider.activeChannel.value ?: return
-        val emoteIds = emoteRepository.findEmoteIdsInMessage(message, channel)
-        for (id in emoteIds) {
-            addEmoteUsage(id)
+        val emotes = emoteRepository.findEmotesInMessage(message, channel)
+        for (emote in emotes) {
+            addEmoteUsage(emote)
         }
     }
 
     fun trySendMessageOrCommand(
         message: String,
         skipSuspendingCommands: Boolean = false,
+        isRepeated: Boolean = false,
     ) = viewModelScope.launch {
         val channel = chatChannelProvider.activeChannel.value ?: return@launch
         val chatState = fullScreenSheetState.value
         val replyIdOrNull =
             when {
                 chatState is FullScreenSheetState.Replies -> chatState.replyMessageId
-                _isReplying.value -> _replyMessageId.value
-                else -> null
+                else -> (inputMode.value as? InputMode.Reply)?.messageId
             }
 
         val commandResult =
@@ -449,7 +471,13 @@ class ChatInputViewModel(
                         val roomState =
                             channelRepository.getRoomState(channel)
                                 ?: channelRepository.getChannel(channel)?.let { RoomState(channel = channel, channelId = it.id) }
-                                ?: return@launch
+                                ?: run {
+                                    // The input is already cleared, the history keeps the text
+                                    val response = TextResource.Res(R.string.system_message_send_channel_not_resolved, persistentListOf(channel))
+                                    chatRepository.makeAndPostCustomSystemMessage(response, channel)
+                                    chatRepository.addMessageToHistory(channel, message)
+                                    return@launch
+                                }
                         val userState = userStateRepository.userState.value
                         val shouldSkip = skipSuspendingCommands || chatState is FullScreenSheetState.Replies
                         commandRepository.checkForCommands(message, channel, roomState, userState, shouldSkip)
@@ -468,12 +496,12 @@ class ChatInputViewModel(
 
             is CommandResult.IrcCommand -> {
                 chatRepository.sendMessage(message, replyIdOrNull, forceIrc = true)
-                setReplying(false)
+                cancelReply()
             }
 
             is CommandResult.NotFound -> {
-                chatRepository.sendMessage(message, replyIdOrNull)
-                setReplying(false)
+                chatRepository.sendMessage(message, replyIdOrNull, isRepeated = isRepeated)
+                cancelReply()
             }
 
             is CommandResult.UnknownCommand -> {
@@ -490,7 +518,7 @@ class ChatInputViewModel(
                 }
                 val isWhisperContext =
                     chatState is FullScreenSheetState.Whisper ||
-                        (chatState is FullScreenSheetState.Mention && _whisperTarget.value != null)
+                        (chatState is FullScreenSheetState.Mention && inputMode.value is InputMode.Whisper)
                 val inlineWhisperReplacesResponse = whisperSent && chatSettingsDataStore.current().showWhispersInline
                 if (commandResult.response != null && !isWhisperContext && !inlineWhisperReplacesResponse) {
                     chatRepository.makeAndPostCustomSystemMessage(commandResult.response, channel)
@@ -502,8 +530,8 @@ class ChatInputViewModel(
             }
 
             is CommandResult.Message -> {
-                chatRepository.sendMessage(commandResult.message, replyIdOrNull)
-                setReplying(false)
+                chatRepository.sendMessage(commandResult.message, replyIdOrNull, isRepeated = isRepeated)
+                cancelReply()
             }
         }
 
@@ -515,13 +543,14 @@ class ChatInputViewModel(
     fun getLastMessage() {
         val message =
             when {
-                _whisperTarget.value != null -> lastWhisperText
+                inputMode.value is InputMode.Whisper -> lastWhisperText
                 else -> chatRepository.getLastMessage()
             } ?: return
         setInputFromHistory(message)
     }
 
     fun setInputFromHistory(message: String) {
+        showInput()
         textFieldState.edit {
             replace(0, length, message)
             placeCursorAtEnd()
@@ -530,29 +559,53 @@ class ChatInputViewModel(
 
     fun setRepeatedSend(enabled: Boolean) {
         val message = textFieldState.text.toString()
+        // Repeated messages go to the channel, a whisper must not end up there and an announcement would lose its command
+        val canRepeat =
+            when (inputMode.value) {
+                is InputMode.Whisper, InputMode.Announce -> false
+                is InputMode.Reply, InputMode.Default -> true
+            }
         repeatedSend.update {
-            RepeatedSendData(enabled, message)
+            RepeatedSendData(enabled && canRepeat, message)
         }
     }
 
-    fun setReplying(
-        replying: Boolean,
-        replyMessageId: String? = null,
-        replyName: UserName? = null,
-        replyMessage: String? = null,
+    fun startReply(
+        messageId: String,
+        name: UserName,
+        message: String,
     ) {
-        _isReplying.value = replying || replyMessageId != null
-        _replyMessageId.value = replyMessageId
-        _replyName.value = replyName
-        _replyMessage.value = replyMessage
+        showInput()
+        inputMode.value = InputMode.Reply(messageId, name, message)
+    }
+
+    fun cancelReply() {
+        inputMode.update { mode ->
+            when (mode) {
+                is InputMode.Reply -> InputMode.Default
+                else -> mode
+            }
+        }
     }
 
     fun setAnnouncing(announcing: Boolean) {
-        _isAnnouncing.value = announcing
+        inputMode.update { mode ->
+            when {
+                announcing -> InputMode.Announce
+                mode is InputMode.Announce -> InputMode.Default
+                else -> mode
+            }
+        }
     }
 
     fun setWhisperTarget(target: UserName?) {
-        _whisperTarget.value = target
+        inputMode.update { mode ->
+            when {
+                target != null -> InputMode.Whisper(target)
+                mode is InputMode.Whisper -> InputMode.Default
+                else -> mode
+            }
+        }
         if (target == null) {
             textFieldState.clearText()
         }
@@ -568,6 +621,7 @@ class ChatInputViewModel(
     }
 
     fun insertText(text: String) {
+        showInput()
         val selection = textFieldState.selection
         textFieldState.edit {
             replace(selection.min, selection.max, text)
@@ -591,17 +645,17 @@ class ChatInputViewModel(
         insertText("$prefix$code$suffix")
     }
 
-    fun deleteLastWord() {
+    fun deleteSelectionOrPreviousWord() {
         val text = textFieldState.text
-        if (text.isEmpty()) return
-        var end = text.length
-        // Skip trailing spaces
-        while (end > 0 && text[end - 1] == ' ') end--
-        // Find start of word
-        var start = end
-        while (start > 0 && text[start - 1] != ' ') start--
+        val selection = textFieldState.selection
+        var start = selection.min
+        if (selection.collapsed) {
+            while (start > 0 && text[start - 1] == ' ') start--
+            while (start > 0 && text[start - 1] != ' ') start--
+        }
         textFieldState.edit {
-            replace(start, length, "")
+            replace(start, selection.max, "")
+            placeCursorBeforeCharAt(start)
         }
     }
 
@@ -625,7 +679,7 @@ class ChatInputViewModel(
         }
 
         if (suggestion is Suggestion.EmoteSuggestion) {
-            addEmoteUsage(suggestion.emote.id)
+            addEmoteUsage(suggestion.emote)
         }
     }
 
@@ -635,9 +689,9 @@ class ChatInputViewModel(
         return true
     }
 
-    fun addEmoteUsage(emoteId: String) {
+    fun addEmoteUsage(emote: GenericEmote) {
         viewModelScope.launch {
-            emoteUsageRepository.addEmoteUsage(emoteId)
+            emoteUsageRepository.addEmoteUsage(emote)
         }
     }
 
@@ -645,9 +699,37 @@ class ChatInputViewModel(
         _isEmoteMenuOpen.value = open
     }
 
+    // A reply or inserted text must not go to an input that is off screen. Sheets with their own send target always show it
+    private fun showInput() {
+        val isInputSheet =
+            when (fullScreenSheetState.value) {
+                is FullScreenSheetState.Replies,
+                is FullScreenSheetState.Mention,
+                is FullScreenSheetState.Whisper,
+                -> true
+
+                is FullScreenSheetState.History,
+                FullScreenSheetState.Closed,
+                -> false
+            }
+        if (isInputSheet || appearanceSettingsDataStore.current().showInput) {
+            return
+        }
+        viewModelScope.launch {
+            appearanceSettingsDataStore.update { it.copy(showInput = true) }
+        }
+    }
+
     companion object {
         private const val SUGGESTION_DEBOUNCE_MS = 50L
         private const val MESSAGE_CODE_POINT_LIMIT = 500
+        private const val MESSAGE_CODE_POINT_WARNING = 450
+        private const val DRAFT_KEY = "draft"
+
+        // Saved state has a size limit, a pasted text beyond any message length is not worth risking it
+        private const val MAX_SAVED_DRAFT_LENGTH = 10_000
+
+        private fun String.isOverMessageLimit(): Boolean = codePointCount(0, length) > MESSAGE_CODE_POINT_LIMIT
     }
 }
 
@@ -700,29 +782,39 @@ private data class InputChatSettings(
     val animateEmotes: Boolean,
 )
 
-private data class UiDependencies(
+private data class InputTextState(
     val hasText: Boolean,
+    val isOverLimit: Boolean,
+)
+
+private data class UiDependencies(
+    val textState: InputTextState,
     val activeChannel: UserName?,
     val connectionState: ConnectionState,
     val isLoggedIn: Boolean,
     val inputSettings: InputSettings,
 )
 
-private data class ReplyState(
-    val isReplying: Boolean,
-    val replyName: UserName?,
-    val replyMessageId: String?,
-    val replyMessage: String?,
-)
+// What the next message is sent as, one mode replaces another
+private sealed interface InputMode {
+    data object Default : InputMode
+
+    data class Reply(
+        val messageId: String,
+        val name: UserName,
+        val message: String,
+    ) : InputMode
+
+    data class Whisper(
+        val target: UserName,
+    ) : InputMode
+
+    data object Announce : InputMode
+}
 
 private data class InputOverlayState(
     val sheetState: FullScreenSheetState,
     val tab: Int,
-    val isReplying: Boolean,
-    val replyName: UserName?,
-    val replyMessageId: String?,
-    val replyMessage: String?,
+    val mode: InputMode,
     val isEmoteMenuOpen: Boolean,
-    val whisperTarget: UserName?,
-    val isAnnouncing: Boolean,
 )

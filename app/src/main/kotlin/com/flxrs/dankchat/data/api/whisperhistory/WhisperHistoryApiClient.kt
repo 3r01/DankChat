@@ -35,7 +35,7 @@ class WhisperHistoryApiClient(
                         ) as JsonObject,
                 ).let { response ->
                     if (response.status == 401) {
-                        throw WhisperHistoryException.TokenExpired
+                        throw WhisperHistoryException.TokenExpired()
                     }
                     if (response.status !in 200..299) {
                         throw WhisperHistoryException.RequestFailed("Twitch returned ${response.status}")
@@ -63,9 +63,9 @@ class WhisperHistoryApiClient(
 sealed class WhisperHistoryException(
     message: String,
 ) : Exception(message) {
-    data object TokenExpired : WhisperHistoryException("Twitch web token expired")
+    class TokenExpired : WhisperHistoryException("Twitch web token expired")
 
-    data object WrongAccount : WhisperHistoryException("Twitch web token belongs to another account")
+    class WrongAccount : WhisperHistoryException("Twitch web token belongs to another account")
 
     class RequestFailed(
         message: String,
@@ -115,7 +115,7 @@ internal fun parseWhisperHistoryResponse(
 
 private fun WhisperHistoryResponse.requireCurrentUser(expectedUserId: String): WhisperCurrentUser {
     val currentUser = data?.currentUser ?: throw WhisperHistoryException.RequestFailed("Twitch returned no account")
-    if (currentUser.id != expectedUserId) throw WhisperHistoryException.WrongAccount
+    if (currentUser.id != expectedUserId) throw WhisperHistoryException.WrongAccount()
     return currentUser
 }
 

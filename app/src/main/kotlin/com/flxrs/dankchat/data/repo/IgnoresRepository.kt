@@ -22,6 +22,7 @@ import com.flxrs.dankchat.data.twitch.message.isReward
 import com.flxrs.dankchat.data.twitch.message.isSub
 import com.flxrs.dankchat.di.DispatchersProvider
 import com.flxrs.dankchat.preferences.DankChatPreferenceStore
+import com.flxrs.dankchat.utils.extensions.toCodePointRange
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -136,33 +137,15 @@ class IgnoresRepository(
     suspend fun addUserBlock(
         targetUserId: UserId,
         targetUsername: UserName,
-    ) {
-        val result = helixApiClient.blockUser(targetUserId)
-        if (result.isSuccess) {
-            _twitchBlocks.update {
-                it +
-                    TwitchBlock(
-                        id = targetUserId,
-                        name = targetUsername,
-                    )
-            }
-        }
+    ): Result<Unit> = helixApiClient.blockUser(targetUserId).onSuccess {
+        _twitchBlocks.update { blocks -> blocks + TwitchBlock(id = targetUserId, name = targetUsername) }
     }
 
     suspend fun removeUserBlock(
         targetUserId: UserId,
         targetUsername: UserName,
-    ) {
-        val result = helixApiClient.unblockUser(targetUserId)
-        if (result.isSuccess) {
-            _twitchBlocks.update {
-                it -
-                    TwitchBlock(
-                        id = targetUserId,
-                        name = targetUsername,
-                    )
-            }
-        }
+    ): Result<Unit> = helixApiClient.unblockUser(targetUserId).onSuccess {
+        _twitchBlocks.update { blocks -> blocks - TwitchBlock(id = targetUserId, name = targetUsername) }
     }
 
     fun clearIgnores() = _twitchBlocks.update { emptySet() }
@@ -264,27 +247,31 @@ class IgnoresRepository(
             return null
         }
 
-        customMessageIgnores.value
-            .isIgnoredMessageWithReplacement(message) { replacement ->
-                replacement ?: return null
-                val filteredPositions = adaptEmotePositions(replacement, emoteData.emotesWithPositions)
-                val filteredGifs =
-                    emoteData.gifsWithPositions.mapNotNull { gif ->
-                        replacement.adaptPosition(gif.position)?.let { gif.copy(position = it) }
-                    }
-                return copy(
-                    message = replacement.filtered,
-                    originalMessage = replacement.filtered,
-                    emoteData =
-                        emoteData.copy(
-                            message = replacement.filtered,
-                            emotesWithPositions = filteredPositions,
-                            gifsWithPositions = filteredGifs,
-                        ),
-                )
-            }
+        if (isBlockedMessage(message)) {
+            return null
+        }
 
-        return this
+        return customMessageIgnores.value.fold(this) { current, ignore ->
+            ignore.replaceMatches(current.message)?.let { current.withReplacement(it) } ?: current
+        }
+    }
+
+    private fun PrivMessage.withReplacement(replacement: ReplacementResult): PrivMessage {
+        val filteredPositions = adaptEmotePositions(replacement, emoteData.emotesWithPositions)
+        val filteredGifs =
+            emoteData.gifsWithPositions.mapNotNull { gif ->
+                replacement.adaptPosition(gif.position)?.let { gif.copy(position = it) }
+            }
+        return copy(
+            message = replacement.filtered,
+            originalMessage = replacement.filtered,
+            emoteData =
+                emoteData.copy(
+                    message = replacement.filtered,
+                    emotesWithPositions = filteredPositions,
+                    gifsWithPositions = filteredGifs,
+                ),
+        )
     }
 
     private fun PointRedemptionMessage.applyIgnores(): PointRedemptionMessage? {
@@ -304,18 +291,22 @@ class IgnoresRepository(
             return null
         }
 
-        customMessageIgnores.value
-            .isIgnoredMessageWithReplacement(message) { replacement ->
-                replacement ?: return null
-                val filteredPositions = adaptEmotePositions(replacement, emoteData.emotesWithPositions)
-                return copy(
-                    message = replacement.filtered,
-                    originalMessage = replacement.filtered,
-                    emoteData = emoteData.copy(message = replacement.filtered, emotesWithPositions = filteredPositions),
-                )
-            }
+        if (isBlockedMessage(message)) {
+            return null
+        }
 
-        return this
+        return customMessageIgnores.value.fold(this) { current, ignore ->
+            ignore.replaceMatches(current.message)?.let { current.withReplacement(it) } ?: current
+        }
+    }
+
+    private fun WhisperMessage.withReplacement(replacement: ReplacementResult): WhisperMessage {
+        val filteredPositions = adaptEmotePositions(replacement, emoteData.emotesWithPositions)
+        return copy(
+            message = replacement.filtered,
+            originalMessage = replacement.filtered,
+            emoteData = emoteData.copy(message = replacement.filtered, emotesWithPositions = filteredPositions),
+        )
     }
 
     private fun List<MessageIgnoreEntity>.isMessageIgnoreTypeEnabled(type: MessageIgnoreEntityType): Boolean = any { it.type == type }
@@ -337,35 +328,30 @@ class IgnoresRepository(
         return false
     }
 
+    // Lengths and ranges are measured in code points, like the emote and GIF positions they are compared with
     private data class ReplacementResult(
         val filtered: String,
         val replacementLength: Int,
         val matchedRanges: List<IntRange>,
     )
 
-    private inline fun List<MessageIgnoreEntity>.isIgnoredMessageWithReplacement(
-        message: String,
-        onReplacement: (ReplacementResult?) -> Unit,
-    ) {
-        forEach { ignoreEntity ->
-            val regex = ignoreEntity.regex ?: return@forEach
-            val results = regex.findAll(message).toList()
+    // Entries without a replacement block the message, they win over replacements regardless of the order
+    private fun isBlockedMessage(message: String): Boolean = customMessageIgnores.value
+        .any { it.escapedReplacement == null && it.regex?.containsMatchIn(message) == true }
 
-            if (results.isNotEmpty()) {
-                ignoreEntity.escapedReplacement?.let { escapedReplacement ->
-                    val filtered = message.replace(regex, escapedReplacement)
-                    return onReplacement(
-                        ReplacementResult(
-                            filtered = filtered,
-                            replacementLength = ignoreEntity.replacement.orEmpty().length,
-                            matchedRanges = results.map(MatchResult::range),
-                        ),
-                    )
-                }
-
-                return onReplacement(null)
-            }
+    private fun MessageIgnoreEntity.replaceMatches(message: String): ReplacementResult? {
+        val regex = regex ?: return null
+        val escapedReplacement = escapedReplacement ?: return null
+        val matchedRanges = regex.findAll(message).map { message.toCodePointRange(it.range) }.toList()
+        if (matchedRanges.isEmpty()) {
+            return null
         }
+
+        return ReplacementResult(
+            filtered = message.replace(regex, escapedReplacement),
+            replacementLength = replacement.orEmpty().let { it.codePointCount(0, it.length) },
+            matchedRanges = matchedRanges,
+        )
     }
 
     private fun adaptEmotePositions(

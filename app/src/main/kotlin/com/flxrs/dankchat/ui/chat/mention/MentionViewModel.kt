@@ -52,6 +52,7 @@ class MentionViewModel(
 
     private val _currentTab = MutableStateFlow(0)
     val currentTab: StateFlow<Int> = _currentTab
+    private val isSheetOpen = MutableStateFlow(false)
 
     val whisperMentionCount: StateFlow<Int> =
         chatNotificationRepository.channelMentionCount
@@ -60,6 +61,16 @@ class MentionViewModel(
 
     fun setCurrentTab(index: Int) {
         _currentTab.value = index
+    }
+
+    // The tab of the previous sheet is still set, counts must not be cleared for it
+    fun onSheetOpened(initialTab: Int) {
+        _currentTab.value = initialTab
+        isSheetOpen.value = true
+    }
+
+    fun onSheetClosed() {
+        isSheetOpen.value = false
     }
 
     fun clearWhisperMentionCount() {
@@ -89,9 +100,17 @@ class MentionViewModel(
     private val whisperMappingCache = ChatMessageMappingCache()
 
     init {
-        combine(whispers, currentTab) { _, tab -> tab }
-            .filter { it == 1 }
+        // The tab outlives the sheet, so whispers only count as seen while it is open
+        combine(whispers, currentTab, isSheetOpen) { _, tab, isOpen -> isOpen && tab == 1 }
+            .filter { it }
             .onEach { clearWhisperMentionCount() }
+            .launchIn(viewModelScope)
+
+        // A mention that arrives while the mentions tab is shown counts as seen
+        combine(chatNotificationRepository.channelMentionCount, currentTab, isSheetOpen) { counts, tab, isOpen ->
+            isOpen && tab == 0 && counts.any { (channel, count) -> channel != WhisperMessage.WHISPER_CHANNEL && count > 0 }
+        }.filter { it }
+            .onEach { chatNotificationRepository.clearMentionCounts() }
             .launchIn(viewModelScope)
     }
 

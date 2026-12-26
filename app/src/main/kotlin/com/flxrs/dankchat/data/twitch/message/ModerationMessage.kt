@@ -13,9 +13,6 @@ import com.flxrs.dankchat.data.twitch.pubsub.dto.moderation.ModerationActionType
 import com.flxrs.dankchat.utils.DateTimeUtils
 import com.flxrs.dankchat.utils.TextResource
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
 import java.util.UUID
 import kotlin.time.Instant
 
@@ -33,8 +30,12 @@ data class ModerationMessage(
     val targetMsgId: String? = null,
     val reason: String? = null,
     val fromEventSource: Boolean = false,
-    val stackCount: Int = 0,
+    // IRC and EventSub report the same timeouts, so each source is counted on its own
+    val ircStackCount: Int = 0,
+    val eventStackCount: Int = 0,
 ) : Message {
+    val stackCount: Int = maxOf(ircStackCount, eventStackCount)
+
     sealed interface Action {
         fun isSameType(other: Action): Boolean = when (this) {
             is Timeout -> other is Timeout
@@ -378,7 +379,6 @@ data class ModerationMessage(
     }
 
     val canClearMessages: Boolean = action is Action.Clear || action is Action.Ban || action is Action.Timeout || action is Action.SharedTimeout || action == Action.SharedBan
-    val canStack: Boolean = canClearMessages && action !is Action.Clear
 
     companion object {
         fun formatMinutesDuration(minutes: Int): TextResource {
@@ -430,7 +430,7 @@ data class ModerationMessage(
                 action = action,
                 targetUserDisplay = target?.toDisplayName(),
                 targetUser = target?.toUserName(),
-                stackCount = if (target != null && action is Action.Timeout) 1 else 0,
+                ircStackCount = if (target != null && action is Action.Timeout) 1 else 0,
                 fromEventSource = false,
             )
         }
@@ -465,11 +465,10 @@ data class ModerationMessage(
             val targetUser = parseTargetUser(data)
             val targetMsgId = parseTargetMsgId(data)
             val reason = parseReason(data)
-            val timeZone = TimeZone.currentSystemDefault()
             val action = data.moderationAction.toAction(seconds)
 
             return ModerationMessage(
-                timestamp = timestamp.toLocalDateTime(timeZone).toInstant(timeZone).toEpochMilliseconds(),
+                timestamp = timestamp.toEpochMilliseconds(),
                 id = data.msgId ?: UUID.randomUUID().toString(),
                 channel = channel,
                 action = action,
@@ -479,7 +478,7 @@ data class ModerationMessage(
                 targetUserDisplay = targetUser?.toDisplayName(),
                 targetMsgId = targetMsgId,
                 reason = reason,
-                stackCount = if (data.targetUserName != null && action is Action.Timeout) 1 else 0,
+                eventStackCount = if (data.targetUserName != null && action is Action.Timeout) 1 else 0,
                 fromEventSource = true,
             )
         }
@@ -490,15 +489,13 @@ data class ModerationMessage(
             channel: UserName,
             data: ChannelModerateDto,
         ): ModerationMessage {
-            val timeZone = TimeZone.currentSystemDefault()
-            val timestampMillis = timestamp.toLocalDateTime(timeZone).toInstant(timeZone).toEpochMilliseconds()
             val userPair = parseTargetUser(data)
             val targetMsgId = parseTargetMsgId(data)
             val reason = parseReason(data)
             val action = data.action.toAction(timestamp, data)
 
             return ModerationMessage(
-                timestamp = timestampMillis,
+                timestamp = timestamp.toEpochMilliseconds(),
                 id = id,
                 channel = channel,
                 action = action,
@@ -509,6 +506,7 @@ data class ModerationMessage(
                 targetUserDisplay = userPair?.second,
                 targetMsgId = targetMsgId,
                 reason = reason,
+                eventStackCount = if (userPair != null && (action is Action.Timeout || action is Action.SharedTimeout)) 1 else 0,
                 fromEventSource = true,
             )
         }
